@@ -1,0 +1,37 @@
+{
+  "versions": {
+    "python": "3.13.17",
+    "scikit-learn": "1.9.1",
+    "lightgbm": "4.7.0",
+    "joblib": "1.6.0"
+  },
+  "lexical_feature_names": [
+    "url_length",
+    "hostname_length",
+    "path_length",
+    "count_dots",
+    "count_hyphens",
+    "count_at",
+    "count_question",
+    "count_equal",
+    "count_slash",
+    "count_digit",
+    "count_letter",
+    "count_dir",
+    "use_of_ip",
+    "short_url",
+    "abnormal_url",
+    "count_http",
+    "count_https",
+    "count_www",
+    "ratio_digits_url",
+    "ratio_digits_host",
+    "entropy",
+    "char_entropy_ratio",
+    "special_char_count",
+    "special_char_ratio",
+    "digit_letter_ratio",
+    "subdomain_count",
+    "path_host_ratio"
+  ]
+}

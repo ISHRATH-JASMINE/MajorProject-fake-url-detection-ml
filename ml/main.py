@@ -1,0 +1,221 @@
+import json
+import math
+import re
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Any, AsyncGenerator
+from urllib.parse import urlparse
+
+import joblib
+import numpy as np
+import pandas as pd
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+# The model uses the notebook's 27-feature schema, not extended_features.EXTRA_COLUMNS.
+from .ml_file.feature_extractor import extract_features
+
+ARTIFACTS_DIR = Path(__file__).resolve().parent / "ml_file" / "artifacts"
+IP_PATTERN = re.compile(
+    r"(([0-9]{1,3}\.){3}[0-9]{1,3})|(0x[0-9a-fA-F]{2}\.){3}0x[0-9a-fA-F]{2}"
+)
+SHORTENER_PATTERN = re.compile(
+    r"(bit\.ly|goo\.gl|shorte\.st|go2l\.ink|x\.co|tinyurl|tr\.im|is\.gd|"
+    r"cli\.gs|yfrog\.com|migre\.me|ff\.im|tiny\.cc|url4\.eu|twit\.ac|"
+    r"su\.pr|twurl\.nl|snipurl\.com|short\.to|BudURL\.com|ping\.fm|"
+    r"post\.ly|Just\.as|bkite\.com|snipr\.com|fic\.kr|loopt\.us|to\.ly|"
+    r"rayt\.org|8\.ly|peerevt\.com|ibid\.in|cool\.to|url\.ie|tu\.ls|"
+    r"rayt\.in|xrl\.us|ping\.fm|post\.ly)",
+    re.IGNORECASE,
+)
+SPECIAL_CHARACTERS = ("-", "_", "=", "?", "@", "&", "%", ";")
+EXPECTED_CLASSES = {"benign", "defacement", "malware", "phishing"}
+
+
+class PredictRequest(BaseModel):
+    url: str = Field(min_length=1)
+
+
+class PredictBatchRequest(BaseModel):
+    urls: list[str] = Field(min_length=1)
+
+
+class PredictionResponse(BaseModel):
+    url: str
+    prediction: str
+    confidence: float
+    probabilities: dict[str, float]
+    extracted_features: dict[str, int | float]
+    inference_time_ms: float
+
+
+class PredictBatchResponse(BaseModel):
+    results: list[PredictionResponse]
+
+
+def _entropy(value: str) -> float:
+    if not value:
+        return 0.0
+    probabilities = [value.count(char) / len(value) for char in set(value)]
+    return -sum(probability * math.log2(probability) for probability in probabilities)
+
+
+def _extract_lexical_features(url: str, feature_names: list[str]) -> dict[str, int | float]:
+    try:
+        parsed_url = urlparse(url)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="The URL is malformed.") from exc
+
+    shared_features = extract_features(url)
+    url_length = len(url)
+    hostname_length = (
+        len(parsed_url.netloc) if parsed_url.netloc else len(url.split("/")[0])
+    )
+    path_length = len(parsed_url.path)
+    digit_count = shared_features["count-digits"]
+    letter_count = shared_features["count-letters"]
+    special_char_count = sum(url.count(char) for char in SPECIAL_CHARACTERS)
+    first_url_component = url.split("/")[0]
+    entropy = _entropy(url)
+
+    values: dict[str, int | float] = {
+        "url_length": url_length,
+        "hostname_length": hostname_length,
+        "path_length": path_length,
+        "count_dots": shared_features["count."],
+        "count_hyphens": shared_features["count-"],
+        "count_at": shared_features["count@"],
+        "count_question": shared_features["count?"],
+        "count_equal": shared_features["count="],
+        "count_slash": url.count("/"),
+        "count_digit": digit_count,
+        "count_letter": letter_count,
+        "count_dir": shared_features["count_dir"],
+        "use_of_ip": int(IP_PATTERN.search(url) is not None),
+        "short_url": int(SHORTENER_PATTERN.search(url) is not None),
+        "abnormal_url": 0 if parsed_url.netloc in url else 1,
+        "count_http": shared_features["count-http"],
+        "count_https": shared_features["count-https"],
+        "count_www": shared_features["count-www"],
+        "ratio_digits_url": digit_count / url_length,
+        "ratio_digits_host": digit_count / (hostname_length + 1e-5),
+        "entropy": entropy,
+        "char_entropy_ratio": entropy / (url_length + 1e-5),
+        "special_char_count": special_char_count,
+        "special_char_ratio": special_char_count / (url_length + 1e-5),
+        "digit_letter_ratio": digit_count / (letter_count + 1e-5),
+        "subdomain_count": (
+            len(first_url_component.split(".")) - 2 if "." in first_url_component else 0
+        ),
+        "path_host_ratio": path_length / (hostname_length + 1e-5),
+    }
+
+    missing_features = [name for name in feature_names if name not in values]
+    if missing_features:
+        raise RuntimeError(f"Unsupported lexical features in metadata: {missing_features}")
+    return {name: values[name] for name in feature_names}
+
+
+def _predict_url(url: str, state: Any) -> PredictionResponse:
+    started_at = time.perf_counter()
+    features = _extract_lexical_features(url, state.lexical_feature_names)
+    lexical_matrix = np.asarray(
+        [[features[name] for name in state.lexical_feature_names]], dtype=np.float64
+    )
+    tfidf_matrix = state.vectorizer.transform([url]).toarray()
+    combined_matrix = np.hstack((lexical_matrix, tfidf_matrix))
+    feature_frame = pd.DataFrame(combined_matrix, columns=state.feature_names)
+    scaled_matrix = state.scaler_h.transform(feature_frame)
+
+    model_probabilities = state.model.predict_proba(scaled_matrix)[0]
+    encoded_classes = np.asarray(state.model.classes_, dtype=int)
+    class_names = state.label_encoder.inverse_transform(encoded_classes)
+    winning_index = int(np.argmax(model_probabilities))
+    probabilities = {
+        str(class_name): round(float(probability) * 100, 2)
+        for class_name, probability in zip(class_names, model_probabilities)
+    }
+
+    return PredictionResponse(
+        url=url,
+        prediction=str(class_names[winning_index]),
+        confidence=round(float(model_probabilities[winning_index]) * 100, 2),
+        probabilities=probabilities,
+        extracted_features=features,
+        inference_time_ms=round((time.perf_counter() - started_at) * 1000, 3),
+    )
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    metadata = json.loads((ARTIFACTS_DIR / "metadata.json").read_text(encoding="utf-8"))
+    lexical_feature_names = metadata["lexical_feature_names"]
+    if (
+        len(lexical_feature_names) != 27
+        or len(set(lexical_feature_names)) != len(lexical_feature_names)
+    ):
+        raise RuntimeError("metadata.json must contain exactly 27 unique lexical features.")
+
+    app.state.model = joblib.load(ARTIFACTS_DIR / "proposed_model_h.joblib")
+    app.state.vectorizer = joblib.load(ARTIFACTS_DIR / "vectorizer.joblib")
+    app.state.scaler_h = joblib.load(ARTIFACTS_DIR / "scaler_h.joblib")
+    app.state.label_encoder = joblib.load(ARTIFACTS_DIR / "le.joblib")
+    app.state.metadata = metadata
+    app.state.lexical_feature_names = lexical_feature_names
+    app.state.tfidf_feature_count = len(app.state.vectorizer.get_feature_names_out())
+    app.state.feature_names = lexical_feature_names + [
+        f"tfidf_{index}" for index in range(app.state.tfidf_feature_count)
+    ]
+
+    if list(app.state.scaler_h.feature_names_in_) != app.state.feature_names:
+        raise RuntimeError("Scaler feature order does not match model metadata and TF-IDF order.")
+    if app.state.model.n_features_in_ != app.state.scaler_h.n_features_in_:
+        raise RuntimeError("Model and scaler feature counts do not match.")
+
+    class_names = app.state.label_encoder.inverse_transform(
+        np.asarray(app.state.model.classes_, dtype=int)
+    )
+    if set(class_names) != EXPECTED_CLASSES:
+        raise RuntimeError("The model artifacts do not contain the expected four URL classes.")
+    yield
+
+
+app = FastAPI(title="Fake URL Detection API", lifespan=lifespan)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5000", "http://localhost:5173"],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.post("/predict", response_model=PredictionResponse)
+def predict(request: PredictRequest, http_request: Request) -> PredictionResponse:
+    return _predict_url(request.url, http_request.app.state)
+
+
+@app.post("/predict-batch", response_model=PredictBatchResponse)
+def predict_batch(
+    request: PredictBatchRequest, http_request: Request
+) -> PredictBatchResponse:
+    results = [
+        _predict_url(url, http_request.app.state)
+        for url in request.urls
+    ]
+    return PredictBatchResponse(results=results)
+
+
+@app.get("/health")
+def health(request: Request) -> dict[str, Any]:
+    state = request.app.state
+    return {
+        "status": "ok",
+        "model_status": "loaded",
+        "package_metadata": state.metadata["versions"],
+        "feature_count": int(state.scaler_h.n_features_in_),
+        "lexical_feature_count": len(state.lexical_feature_names),
+        "tfidf_feature_count": state.tfidf_feature_count,
+    }
