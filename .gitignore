@@ -1,0 +1,8 @@
+.venv/
+node_modules/
+__pycache__/
+*.pyc
+.env
+ml/ml_file/input_dataset_200k.csv
+ml/dataset/
+dist/
