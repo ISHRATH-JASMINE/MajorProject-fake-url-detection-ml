@@ -76,6 +76,7 @@ def _extract_lexical_features(url: str, feature_names: list[str]) -> dict[str, i
     path_length = len(parsed_url.path)
     digit_count = shared_features["count-digits"]
     letter_count = shared_features["count-letters"]
+    lowercase_url = url.lower()
     special_char_count = sum(url.count(char) for char in SPECIAL_CHARACTERS)
     first_url_component = url.split("/")[0]
     entropy = _entropy(url)
@@ -96,9 +97,9 @@ def _extract_lexical_features(url: str, feature_names: list[str]) -> dict[str, i
         "use_of_ip": int(IP_PATTERN.search(url) is not None),
         "short_url": int(SHORTENER_PATTERN.search(url) is not None),
         "abnormal_url": 0 if parsed_url.netloc in url else 1,
-        "count_http": shared_features["count-http"],
-        "count_https": shared_features["count-https"],
-        "count_www": shared_features["count-www"],
+        "count_http": lowercase_url.count("http"),
+        "count_https": lowercase_url.count("https"),
+        "count_www": lowercase_url.count("www"),
         "ratio_digits_url": digit_count / url_length,
         "ratio_digits_host": digit_count / (hostname_length + 1e-5),
         "entropy": entropy,
@@ -120,11 +121,15 @@ def _extract_lexical_features(url: str, feature_names: list[str]) -> dict[str, i
 
 def _predict_url(url: str, state: Any) -> PredictionResponse:
     started_at = time.perf_counter()
-    features = _extract_lexical_features(url, state.lexical_feature_names)
+    model_url = url.strip()
+    if not model_url:
+        raise HTTPException(status_code=422, detail="URL must not be blank.")
+
+    features = _extract_lexical_features(model_url, state.lexical_feature_names)
     lexical_matrix = np.asarray(
         [[features[name] for name in state.lexical_feature_names]], dtype=np.float64
     )
-    tfidf_matrix = state.vectorizer.transform([url]).toarray()
+    tfidf_matrix = state.vectorizer.transform([model_url]).toarray()
     combined_matrix = np.hstack((lexical_matrix, tfidf_matrix))
     feature_frame = pd.DataFrame(combined_matrix, columns=state.feature_names)
     scaled_matrix = state.scaler_h.transform(feature_frame)
