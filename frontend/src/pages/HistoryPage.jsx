@@ -54,7 +54,7 @@ export default function HistoryPage() {
         title="Scan history"
         description="Review your previous URL classifications and narrow the list by category or URL text."
         action={
-          <Link to="/" className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-lg bg-blue-700 px-4 text-xs font-bold text-white hover:bg-blue-800">
+          <Link to="/" className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-lg bg-teal-600 px-4 text-xs font-bold text-white hover:bg-teal-700">
             <ShieldCheck size={15} /> New scan
           </Link>
         }
@@ -66,11 +66,11 @@ export default function HistoryPage() {
             <label className="relative block">
               <span className="sr-only">Search URL history</span>
               <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search scanned URLs…" className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-700 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100 sm:w-64" />
+              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search scanned URLs…" className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 sm:w-64" />
             </label>
             <label>
               <span className="sr-only">Filter by prediction category</span>
-              <select value={category} onChange={(event) => setCategory(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100 sm:w-44">
+              <select value={category} onChange={(event) => setCategory(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 sm:w-44">
                 <option value="">All categories</option>
                 <option value="benign">Benign</option>
                 <option value="phishing">Phishing</option>
@@ -107,7 +107,7 @@ export default function HistoryPage() {
                   <tr key={scan.id} className="border-b border-slate-100 last:border-0 hover:bg-slate-50/60">
                     <td className="max-w-[360px] px-5 py-3.5">
                       <span className="block truncate text-xs font-medium text-slate-800" title={scan.url}>{scan.url}</span>
-                      <a href={scan.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-blue-700">
+                      <a href={scan.url} target="_blank" rel="noreferrer" className="mt-1 inline-flex items-center gap-1 text-[10px] text-slate-400 hover:text-teal-700">
                         Open URL <ExternalLink size={10} />
                       </a>
                     </td>
@@ -118,7 +118,7 @@ export default function HistoryPage() {
                     <td className="px-4 py-3.5 text-right text-xs tabular-nums text-slate-500">{Number(scan.inferenceTimeMs).toFixed(2)} ms</td>
                     <td className="whitespace-nowrap px-4 py-3.5 text-xs text-slate-500">{formatDate(scan.createdAt)}</td>
                     <td className="px-4 py-3.5">
-                      <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${scan.flagStatus === 'pending' ? 'bg-amber-50 text-amber-800' : scan.flagStatus === 'reviewed' ? 'bg-blue-50 text-blue-800' : 'bg-slate-100 text-slate-500'}`}>
+                      <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${scan.flagStatus === 'pending' ? 'bg-amber-50 text-amber-800' : scan.flagStatus === 'reviewed' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-500'}`}>
                         {scan.flagStatus === 'none' ? '—' : scan.flagStatus}
                       </span>
                     </td>

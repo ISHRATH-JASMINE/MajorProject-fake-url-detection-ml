@@ -142,10 +142,26 @@ router.get('/scans', async (req, res) => {
   return res.json({ scans: records.map(serializeScanRecord) });
 });
 
+router.get('/corrections', async (req, res) => {
+  const records = await ScanRecord.find({
+    flagged: true,
+    flagStatus: 'reviewed',
+    groundTruth: { $in: SCAN_CLASSES },
+  })
+    .populate('userId', 'name email')
+    .sort({ createdAt: -1 });
+  return res.json({ corrections: records.map(serializeScanRecord) });
+});
+
 router.patch('/scans/:id/resolve', async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.id)) {
     throw new HttpError(400, 'Scan ID is invalid.');
   }
+  const { groundTruth } = req.body || {};
+  if (!SCAN_CLASSES.includes(groundTruth)) {
+    throw new HttpError(400, 'groundTruth must be a supported scan class.');
+  }
+
   const record = await ScanRecord.findById(req.params.id);
   if (!record) {
     throw new HttpError(404, 'Scan record not found.');
@@ -155,14 +171,25 @@ router.patch('/scans/:id/resolve', async (req, res) => {
   }
 
   record.flagStatus = 'reviewed';
+  record.groundTruth = groundTruth;
   await record.save();
   return res.json({ scan: serializeScanRecord(record) });
 });
 
 router.get('/users', async (req, res) => {
-  const users = await User.find()
-    .select('name email role isActive createdAt')
-    .sort({ createdAt: -1 });
+  const [users, scanCounts] = await Promise.all([
+    User.find()
+      .select('name email role isActive createdAt')
+      .sort({ createdAt: -1 }),
+    ScanRecord.aggregate([
+      { $match: { userId: { $ne: null } } },
+      { $group: { _id: '$userId', totalScans: { $sum: 1 } } },
+    ]),
+  ]);
+  const scansByUserId = new Map(
+    scanCounts.map(({ _id, totalScans }) => [_id.toString(), totalScans])
+  );
+
   return res.json({
     users: users.map((user) => ({
       id: user._id.toString(),
@@ -171,6 +198,7 @@ router.get('/users', async (req, res) => {
       role: user.role,
       isActive: user.isActive,
       createdAt: user.createdAt,
+      totalScans: scansByUserId.get(user._id.toString()) || 0,
     })),
   });
 });
@@ -194,6 +222,7 @@ router.patch('/users/:id/role', async (req, res) => {
 
   user.role = role;
   await user.save();
+  const totalScans = await ScanRecord.countDocuments({ userId: user._id });
   return res.json({
     user: {
       id: user._id.toString(),
@@ -202,6 +231,7 @@ router.patch('/users/:id/role', async (req, res) => {
       role: user.role,
       isActive: user.isActive,
       createdAt: user.createdAt,
+      totalScans,
     },
   });
 });

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, X } from 'lucide-react'
+import { AlertTriangle, Check, RotateCcw, X } from 'lucide-react'
 import { api, getErrorMessage } from '../api'
 import { useAuth } from '../auth/authStore'
 import { ErrorBanner } from './ui'
@@ -10,18 +10,22 @@ const classStyles = {
   benign: {
     title: 'Benign',
     winner: 'border-emerald-700 bg-emerald-600 text-white ring-2 ring-emerald-100 shadow-sm',
+    idle: 'border-t-emerald-400',
   },
   phishing: {
     title: 'Phishing',
     winner: 'border-orange-600 bg-orange-500 text-white ring-2 ring-orange-100 shadow-sm',
+    idle: 'border-t-orange-400',
   },
   malware: {
     title: 'Malware',
     winner: 'border-red-700 bg-red-600 text-white ring-2 ring-red-100 shadow-sm',
+    idle: 'border-t-red-400',
   },
   defacement: {
     title: 'Defacement',
     winner: 'border-purple-700 bg-purple-600 text-white ring-2 ring-purple-100 shadow-sm',
+    idle: 'border-t-purple-400',
   },
 }
 
@@ -64,7 +68,7 @@ function displayFeatureValue(name, value) {
   return value.toFixed(4)
 }
 
-export default function ScanResult({ result, onResultUpdate }) {
+export default function ScanResult({ result, onResultUpdate, onReset }) {
   const { user } = useAuth()
   const [reportOpen, setReportOpen] = useState(false)
   const [reason, setReason] = useState('')
@@ -106,9 +110,21 @@ export default function ScanResult({ result, onResultUpdate }) {
               Classification Result
             </h2>
           </div>
-          <p className="text-xs text-slate-500">
-            {result ? 'Probability distribution for this scan' : 'Submit a URL to see its class probabilities'}
-          </p>
+          <div className="flex items-center justify-between gap-3">
+            <p className="text-xs text-slate-500">
+              {result ? 'Probability distribution for this scan' : 'Submit a URL to see its class probabilities'}
+            </p>
+            {result && (
+              <button
+                type="button"
+                onClick={onReset}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-600 transition hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500"
+              >
+                <RotateCcw size={13} aria-hidden="true" />
+                Reset
+              </button>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
@@ -126,7 +142,9 @@ export default function ScanResult({ result, onResultUpdate }) {
                 className={`min-h-[108px] rounded-lg border p-4 transition-colors ${
                   isWinner
                     ? item.winner
-                    : 'border-slate-200 bg-white text-slate-600'
+                    : result
+                      ? 'border-slate-200 bg-white text-slate-600'
+                      : `border-slate-200/90 border-t-2 ${item.idle} bg-slate-100/80 text-slate-600`
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">

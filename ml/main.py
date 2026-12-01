@@ -33,18 +33,33 @@ SHORTENER_PATTERN = re.compile(
 SPECIAL_CHARACTERS = ("-", "_", "=", "?", "@", "&", "%", ";")
 TRUSTED_ROOT_DOMAINS = frozenset(
     {
+        "python.org",
+        "wikipedia.org",
+        "wikimedia.org",
         "google.com",
         "github.com",
-        "wikipedia.org",
+        "githubusercontent.com",
+        "gitlab.com",
+        "stackoverflow.com",
+        "stackexchange.com",
         "microsoft.com",
         "apple.com",
         "amazon.com",
-        "example.com",
-        "stackoverflow.com",
+        "mozilla.org",
+        "w3.org",
+        "apache.org",
+        "oracle.com",
+        "npmjs.com",
+        "pypi.org",
+        "medium.com",
         "linkedin.com",
         "youtube.com",
+        "reddit.com",
+        "example.com",
+        "thecanadianencyclopedia.com",
     }
 )
+TRUSTED_TOP_LEVEL_DOMAINS = (".edu", ".gov")
 SUSPICIOUS_PATH_KEYWORDS = re.compile(
     r"login|log-in|signin|sign-in|verify|verification|account|password|credential|"
     r"secure|bank|wallet|auth|confirm|recover|reset|payment|billing|webscr",
@@ -159,7 +174,7 @@ def _is_trusted_domain_url(url: str) -> bool:
         ),
         None,
     )
-    if trusted_root is None:
+    if trusted_root is None and not hostname.endswith(TRUSTED_TOP_LEVEL_DOMAINS):
         return False
 
     path = unquote(parsed_url.path)
@@ -169,53 +184,88 @@ def _is_trusted_domain_url(url: str) -> bool:
     )
 
 
-def _predict_url(url: str, state: Any) -> PredictionResponse:
-    started_at = time.perf_counter()
-    model_url = url.strip()
-    if not model_url:
-        raise HTTPException(status_code=422, detail="URL must not be blank.")
+def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
+    responses: dict[int, PredictionResponse] = {}
+    pending: list[tuple[int, str, str, dict[str, int | float], float]] = []
+    encoded_classes = np.asarray(state.model.classes_, dtype=int)
+    class_names = [
+        str(class_name)
+        for class_name in state.label_encoder.inverse_transform(encoded_classes)
+    ]
 
-    features = _extract_lexical_features(model_url, state.lexical_feature_names)
-    if _is_trusted_domain_url(model_url):
-        return PredictionResponse(
-            url=url,
-            prediction="benign",
-            confidence=100.0,
-            probabilities={
-                str(class_name): 100.0 if str(class_name) == "benign" else 0.0
-                for class_name in state.label_encoder.inverse_transform(
-                    np.asarray(state.model.classes_, dtype=int)
-                )
-            },
-            extracted_features=features,
-            inference_time_ms=round((time.perf_counter() - started_at) * 1000, 3),
+    for index, original_url in enumerate(urls):
+        started_at = time.perf_counter()
+        model_url = original_url.strip()
+        if not model_url:
+            raise HTTPException(status_code=422, detail="URL must not be blank.")
+
+        features = _extract_lexical_features(model_url, state.lexical_feature_names)
+        if _is_trusted_domain_url(model_url):
+            responses[index] = PredictionResponse(
+                url=original_url,
+                prediction="benign",
+                confidence=100.0,
+                probabilities={
+                    class_name: 100.0 if class_name == "benign" else 0.0
+                    for class_name in class_names
+                },
+                extracted_features=features,
+                inference_time_ms=round((time.perf_counter() - started_at) * 1000, 3),
+            )
+        else:
+            feature_elapsed = time.perf_counter() - started_at
+            pending.append((index, original_url, model_url, features, feature_elapsed))
+
+    if pending:
+        lexical_matrix = np.asarray(
+            [
+                [features[name] for name in state.lexical_feature_names]
+                for _, _, _, features, _ in pending
+            ],
+            dtype=np.float64,
+        )
+        inference_started_at = time.perf_counter()
+        tfidf_matrix = state.vectorizer.transform(
+            [model_url for _, _, model_url, _, _ in pending]
+        ).toarray()
+        combined_matrix = np.hstack((lexical_matrix, tfidf_matrix))
+        feature_frame = pd.DataFrame(combined_matrix, columns=state.feature_names)
+        scaled_matrix = state.scaler_h.transform(feature_frame)
+        model_probabilities = state.model.predict_proba(scaled_matrix)
+        shared_inference_time_ms = (
+            (time.perf_counter() - inference_started_at) * 1000 / len(pending)
         )
 
-    lexical_matrix = np.asarray(
-        [[features[name] for name in state.lexical_feature_names]], dtype=np.float64
-    )
-    tfidf_matrix = state.vectorizer.transform([model_url]).toarray()
-    combined_matrix = np.hstack((lexical_matrix, tfidf_matrix))
-    feature_frame = pd.DataFrame(combined_matrix, columns=state.feature_names)
-    scaled_matrix = state.scaler_h.transform(feature_frame)
+        for row_index, (input_index, original_url, _, features, feature_elapsed) in enumerate(
+            pending
+        ):
+            probabilities = {
+                class_name: round(float(probability) * 100, 2)
+                for class_name, probability in zip(
+                    class_names, model_probabilities[row_index]
+                )
+            }
+            winning_index = int(np.argmax(model_probabilities[row_index]))
+            responses[input_index] = PredictionResponse(
+                url=original_url,
+                prediction=class_names[winning_index],
+                confidence=round(
+                    float(model_probabilities[row_index][winning_index]) * 100, 2
+                ),
+                probabilities=probabilities,
+                extracted_features=features,
+                inference_time_ms=round(
+                    feature_elapsed * 1000 + shared_inference_time_ms, 3
+                ),
+            )
 
-    model_probabilities = state.model.predict_proba(scaled_matrix)[0]
-    encoded_classes = np.asarray(state.model.classes_, dtype=int)
-    class_names = state.label_encoder.inverse_transform(encoded_classes)
-    winning_index = int(np.argmax(model_probabilities))
-    probabilities = {
-        str(class_name): round(float(probability) * 100, 2)
-        for class_name, probability in zip(class_names, model_probabilities)
-    }
+    if len(responses) != len(urls):
+        raise RuntimeError("Batch inference did not produce a response for every URL.")
+    return [responses[index] for index in range(len(urls))]
 
-    return PredictionResponse(
-        url=url,
-        prediction=str(class_names[winning_index]),
-        confidence=round(float(model_probabilities[winning_index]) * 100, 2),
-        probabilities=probabilities,
-        extracted_features=features,
-        inference_time_ms=round((time.perf_counter() - started_at) * 1000, 3),
-    )
+
+def _predict_url(url: str, state: Any) -> PredictionResponse:
+    return _predict_urls([url], state)[0]
 
 
 @asynccontextmanager
@@ -267,14 +317,12 @@ def predict(request: PredictRequest, http_request: Request) -> PredictionRespons
     return _predict_url(request.url, http_request.app.state)
 
 
+@app.post("/predict/batch", response_model=PredictBatchResponse)
 @app.post("/predict-batch", response_model=PredictBatchResponse)
 def predict_batch(
     request: PredictBatchRequest, http_request: Request
 ) -> PredictBatchResponse:
-    results = [
-        _predict_url(url, http_request.app.state)
-        for url in request.urls
-    ]
+    results = _predict_urls(request.urls, http_request.app.state)
     return PredictBatchResponse(results=results)
 
 

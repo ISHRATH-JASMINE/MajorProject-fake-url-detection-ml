@@ -6,6 +6,7 @@ import { LoadingState } from './components/ui'
 import { useAuth } from './auth/authStore'
 
 const AdminPage = lazy(() => import('./pages/AdminPage'))
+const AdminUsersPage = lazy(() => import('./pages/AdminUsersPage'))
 const AuthPage = lazy(() => import('./pages/AuthPage'))
 const BenchmarksPage = lazy(() => import('./pages/BenchmarksPage'))
 const BulkScanPage = lazy(() => import('./pages/BulkScanPage'))
@@ -43,6 +44,7 @@ function AppRoutes() {
         </Route>
         <Route element={<RequireAdmin />}>
           <Route path="admin" element={<AdminPage />} />
+          <Route path="admin/users" element={<AdminUsersPage />} />
         </Route>
         <Route path="*" element={<Navigate to="/" replace />} />
       </Route>

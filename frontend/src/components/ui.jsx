@@ -5,7 +5,7 @@ export function PageHeading({ eyebrow, title, description, action }) {
     <div className="mb-7 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
       <div>
         {eyebrow && (
-          <p className="mb-2 text-[11px] font-bold uppercase tracking-[0.16em] text-blue-700">
+          <p className="mb-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-teal-700">
             {eyebrow}
           </p>
         )}
@@ -35,7 +35,7 @@ export function ErrorBanner({ children, onDismiss, className = '' }) {
 export function LoadingState({ label = 'Loading…' }) {
   return (
     <div className="flex min-h-44 flex-col items-center justify-center gap-3 text-sm font-medium text-slate-500">
-      <LoaderCircle size={24} className="animate-spin text-blue-700" />
+      <LoaderCircle size={24} className="animate-spin text-teal-700" />
       {label}
     </div>
   )
@@ -44,7 +44,7 @@ export function LoadingState({ label = 'Loading…' }) {
 export function ProtectedMessage({ children }) {
   return (
     <Card className="mx-auto max-w-xl p-8 text-center">
-      <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full bg-blue-50 text-blue-700">
+      <span className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-full border border-teal-800 bg-[#11383c] text-teal-300">
         <LockKeyhole size={21} />
       </span>
       <p className="text-base font-bold text-slate-900">{children}</p>
@@ -62,9 +62,9 @@ export function EmptyState({ title, description }) {
   )
 }
 
-export function StatCard({ label, value, note, icon: Icon, tone = 'blue' }) {
+export function StatCard({ label, value, note, icon: Icon, tone = 'teal' }) {
   const tones = {
-    blue: 'bg-blue-50 text-blue-700',
+    teal: 'bg-teal-50 text-teal-700',
     red: 'bg-red-50 text-red-700',
     amber: 'bg-amber-50 text-amber-700',
     violet: 'bg-violet-50 text-violet-700',
@@ -78,7 +78,7 @@ export function StatCard({ label, value, note, icon: Icon, tone = 'blue' }) {
           <p className="mt-3 text-3xl font-bold tracking-tight text-slate-900">{value}</p>
           {note && <p className="mt-1 text-xs text-slate-500">{note}</p>}
         </div>
-        <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${tones[tone] || tones.blue}`}>
+        <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${tones[tone] || tones.teal}`}>
           <Icon size={19} />
         </span>
       </div>

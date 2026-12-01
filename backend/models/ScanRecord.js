@@ -57,6 +57,11 @@ const scanRecordSchema = new mongoose.Schema(
       enum: ['none', 'pending', 'reviewed'],
       default: 'none',
     },
+    groundTruth: {
+      type: String,
+      enum: SCAN_CLASSES,
+      default: null,
+    },
     createdAt: {
       type: Date,
       default: Date.now,

@@ -15,7 +15,7 @@ import { Card, PageHeading } from '../components/ui'
 const benchmarkData = [
   { model: 'Tuned XGBoost', shortName: 'Tuned XGBoost', accuracy: 95.96, f1: null, color: '#94a3b8' },
   { model: 'Stacked Base Ensemble', shortName: 'Stacked Ensemble', accuracy: 95.73, f1: null, color: '#64748b' },
-  { model: 'Proposed Hybrid LightGBM', shortName: 'Proposed Hybrid', accuracy: 97.01, f1: 95.24, color: '#2563eb' },
+  { model: 'Proposed Hybrid LightGBM', shortName: 'Proposed Hybrid', accuracy: 97.01, f1: 95.24, color: '#0d9488' },
 ]
 
 function PercentageTooltip({ active, payload, label }) {
@@ -23,7 +23,7 @@ function PercentageTooltip({ active, payload, label }) {
   return (
     <div className="rounded-xl border border-slate-200 bg-white px-3 py-2 shadow-lg">
       <p className="text-[11px] font-semibold text-slate-700">{label}</p>
-      <p className="mt-1 text-sm font-bold text-blue-700">{payload[0].value.toFixed(2)}% accuracy</p>
+      <p className="mt-1 text-sm font-bold text-teal-700">{payload[0].value.toFixed(2)}% accuracy</p>
     </div>
   )
 }
@@ -35,14 +35,14 @@ export default function BenchmarksPage() {
         eyebrow="Evaluation summary · Table 13"
         title="Model benchmarks"
         description="A concise comparison of the proposed hybrid URL classifier and the reference ensemble approaches."
-        action={<span className="inline-flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3 py-2 text-[11px] font-bold text-blue-800"><BookOpenCheck size={14} /> Academic results</span>}
+        action={<span className="inline-flex items-center gap-2 rounded-full border border-teal-200 bg-teal-50 px-3 py-2 text-[11px] font-bold text-teal-800"><BookOpenCheck size={14} /> Academic results</span>}
       />
 
       <section className="mb-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <div className="rounded-2xl border border-blue-200 bg-blue-700 p-5 text-white shadow-sm">
-          <p className="text-[10px] font-bold uppercase tracking-[0.13em] text-blue-100">Proposed · accuracy</p>
-          <p className="mt-3 text-3xl font-bold tracking-tight">97.01%</p>
-          <p className="mt-1 text-xs text-blue-100">Hybrid LightGBM + TF-IDF</p>
+        <div className="rounded-2xl border border-emerald-700 bg-emerald-600 p-5 text-white shadow-sm">
+          <p className="text-[10px] font-bold uppercase tracking-[0.13em] text-emerald-100">Proposed · accuracy</p>
+          <p className="mt-3 text-3xl font-bold tracking-tight text-white">97.01%</p>
+          <p className="mt-1 text-xs text-emerald-50">Hybrid LightGBM + TF-IDF</p>
         </div>
         <div className="rounded-2xl border border-slate-200 bg-white p-5">
           <p className="text-[10px] font-bold uppercase tracking-[0.13em] text-slate-500">Proposed · macro F1</p>
@@ -98,13 +98,13 @@ export default function BenchmarksPage() {
               </thead>
               <tbody>
                 {benchmarkData.map((item) => (
-                  <tr key={item.model} className={`border-b border-slate-100 last:border-0 ${item.f1 ? 'bg-blue-50/60' : ''}`}>
+                  <tr key={item.model} className={`border-b border-slate-100 last:border-0 ${item.f1 ? 'bg-teal-50/60' : ''}`}>
                     <td className="px-5 py-4">
                       <span className="flex items-center gap-2 text-xs font-semibold text-slate-800">
-                        {item.f1 && <Award size={14} className="text-blue-700" />}
+                        {item.f1 && <Award size={14} className="text-teal-700" />}
                         {item.model}
                       </span>
-                      {item.f1 && <span className="ml-6 mt-1 block text-[10px] font-semibold text-blue-700">Proposed model</span>}
+                      {item.f1 && <span className="ml-6 mt-1 block text-[10px] font-semibold text-teal-700">Proposed model</span>}
                     </td>
                     <td className="px-4 py-4 text-right text-xs font-bold tabular-nums text-slate-800">{item.accuracy.toFixed(2)}%</td>
                     <td className="px-4 py-4 text-right text-xs font-semibold tabular-nums text-slate-600">{item.f1 == null ? 'Not reported' : `${item.f1.toFixed(2)}%`}</td>

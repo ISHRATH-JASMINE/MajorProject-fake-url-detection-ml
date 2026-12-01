@@ -20,7 +20,6 @@ import {
   Tooltip,
 } from 'recharts'
 import { api, getErrorMessage } from '../api'
-import { useAuth } from '../auth/authStore'
 import { Card, EmptyState, ErrorBanner, LoadingState, PageHeading, StatCard } from '../components/ui'
 
 const classColors = {
@@ -29,6 +28,12 @@ const classColors = {
   Malware: '#ef4444',
   Defacement: '#8b5cf6',
 }
+const classes = [
+  { value: 'benign', label: 'Benign' },
+  { value: 'phishing', label: 'Phishing' },
+  { value: 'malware', label: 'Malware' },
+  { value: 'defacement', label: 'Defacement' },
+]
 
 function formatDate(value) {
   if (!value) return '—'
@@ -40,6 +45,18 @@ function csvCell(value) {
   const firstCharacter = text.trimStart().charAt(0)
   const safeText = ['=', '+', '-', '@'].includes(firstCharacter) ? `'${text}` : text
   return `"${safeText.replaceAll('"', '""')}"`
+}
+
+function downloadCsv(filename, headers, rows) {
+  const content = `\uFEFF${[headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}`
+  const objectUrl = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = filename
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
 }
 
 function exportAuditLog(scans) {
@@ -65,15 +82,29 @@ function exportAuditLog(scans) {
     scan.createdAt,
     scan.inferenceTimeMs,
   ])
-  const content = `\uFEFF${[headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}`
-  const objectUrl = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = objectUrl
-  link.download = `scan-audit-${new Date().toISOString().slice(0, 10)}.csv`
-  document.body.append(link)
-  link.click()
-  link.remove()
-  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
+  downloadCsv(`scan-audit-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows)
+}
+
+function exportFlaggedCorrections(corrections) {
+  const headers = [
+    'URL',
+    'Predicted Class',
+    'Confirmed Class',
+    'Confidence (%)',
+    'Report Reason',
+    'Owner Email',
+    'Scanned At',
+  ]
+  const rows = corrections.map((scan) => [
+    scan.url,
+    scan.prediction,
+    scan.groundTruth,
+    scan.confidence,
+    scan.flagReason,
+    scan.user?.email,
+    scan.createdAt,
+  ])
+  downloadCsv(`flagged-corrections-${new Date().toISOString().slice(0, 10)}.csv`, headers, rows)
 }
 
 function DistributionTooltip({ active, payload }) {
@@ -88,14 +119,14 @@ function DistributionTooltip({ active, payload }) {
 }
 
 export default function AdminPage() {
-  const { user: currentUser } = useAuth()
   const [stats, setStats] = useState(null)
   const [scans, setScans] = useState([])
-  const [users, setUsers] = useState([])
   const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [workingId, setWorkingId] = useState('')
+  const [correctionCategories, setCorrectionCategories] = useState({})
+  const [exportingCorrections, setExportingCorrections] = useState(false)
 
   const loadDashboard = useCallback(async (showLoading = true) => {
     if (showLoading) {
@@ -104,14 +135,12 @@ export default function AdminPage() {
     }
     try {
       const scanParams = flaggedOnly ? { flagged: true } : {}
-      const [statsResponse, scansResponse, usersResponse] = await Promise.all([
+      const [statsResponse, scansResponse] = await Promise.all([
         api.get('/admin/stats'),
         api.get('/admin/scans', { params: scanParams }),
-        api.get('/admin/users'),
       ])
       setStats(statsResponse.data)
       setScans(scansResponse.data.scans)
-      setUsers(usersResponse.data.users)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
@@ -136,11 +165,18 @@ export default function AdminPage() {
     : 0
 
   async function resolveFlag(scanId) {
+    const groundTruth = correctionCategories[scanId]
+    if (!groundTruth) return
     setWorkingId(scanId)
     setError('')
     try {
-      await api.patch(`/admin/scans/${scanId}/resolve`)
+      await api.patch(`/admin/scans/${scanId}/resolve`, { groundTruth })
       await loadDashboard()
+      setCorrectionCategories((previous) => {
+        const next = { ...previous }
+        delete next[scanId]
+        return next
+      })
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
@@ -148,17 +184,16 @@ export default function AdminPage() {
     }
   }
 
-  async function toggleRole(account) {
-    const role = account.role === 'admin' ? 'user' : 'admin'
-    setWorkingId(account.id)
+  async function handleExportCorrections() {
+    setExportingCorrections(true)
     setError('')
     try {
-      const { data } = await api.patch(`/admin/users/${account.id}/role`, { role })
-      setUsers((previous) => previous.map((item) => item.id === account.id ? data.user : item))
+      const { data } = await api.get('/admin/corrections')
+      exportFlaggedCorrections(data.corrections)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
-      setWorkingId('')
+      setExportingCorrections(false)
     }
   }
 
@@ -169,7 +204,7 @@ export default function AdminPage() {
         title="Security analytics"
         description="Review scan activity, threat categories, and user-submitted classification reports."
         action={
-          <button type="button" onClick={loadDashboard} disabled={loading} className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-lg border border-slate-200 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+          <button type="button" onClick={loadDashboard} disabled={loading} className="inline-flex h-10 items-center justify-center gap-2 self-start rounded-lg bg-teal-600 px-3.5 text-xs font-semibold text-white hover:bg-teal-700 disabled:opacity-50">
             <RefreshCw size={14} className={loading ? 'animate-spin' : ''} /> Refresh data
           </button>
         }
@@ -178,16 +213,16 @@ export default function AdminPage() {
       <ErrorBanner className="mb-5">{error}</ErrorBanner>
 
       <section className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        <StatCard label="Total scans" value={stats?.totalScans?.toLocaleString() ?? '—'} note="All recorded classifications" icon={BarChart3} tone="blue" />
+        <StatCard label="Total scans" value={stats?.totalScans?.toLocaleString() ?? '—'} note="All recorded classifications" icon={BarChart3} tone="teal" />
         <StatCard label="Threat detections" value={stats ? threatCount.toLocaleString() : '—'} note="Non-benign predictions" icon={CircleAlert} tone="red" />
-        <StatCard label="Registered users" value={stats?.totalUsers?.toLocaleString() ?? '—'} note="Accounts in the platform" icon={Users} tone="violet" />
+        <StatCard label="Registered users" value={stats?.totalUsers?.toLocaleString() ?? '—'} note="Accounts in the platform" icon={Users} tone="teal" />
         <StatCard label="Pending reports" value={stats?.pendingFlags?.toLocaleString() ?? '—'} note="Awaiting administrator review" icon={Shield} tone="amber" />
         <StatCard
           label="Avg Inference Latency (ms)"
           value={stats?.averageInferenceLatencyMs == null ? '—' : Number(stats.averageInferenceLatencyMs).toFixed(2)}
           note="Mean processing time per scan"
           icon={Clock3}
-          tone="blue"
+          tone="teal"
         />
         <StatCard
           label="Avg Model Confidence (%)"
@@ -237,7 +272,7 @@ export default function AdminPage() {
 
         <Card className="p-5">
           <div className="mb-4 flex items-start gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-teal-200 bg-teal-50 text-teal-700">
               <Globe2 size={17} />
             </span>
             <div>
@@ -292,17 +327,26 @@ export default function AdminPage() {
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
-                <input type="checkbox" checked={flaggedOnly} onChange={(event) => setFlaggedOnly(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-500" />
+                <input type="checkbox" checked={flaggedOnly} onChange={(event) => setFlaggedOnly(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500" />
                 Flagged reports only
               </label>
               <button
                 type="button"
                 onClick={() => exportAuditLog(scans)}
                 disabled={loading || !scans.length}
-                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download size={14} />
                 Export Audit Log (CSV)
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCorrections}
+                disabled={exportingCorrections}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg bg-teal-600 px-3 text-xs font-semibold text-white hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {exportingCorrections ? <LoaderCircle size={14} className="animate-spin" /> : <Download size={14} />}
+                Export Flagged Corrections (CSV)
               </button>
             </div>
           </div>
@@ -312,10 +356,10 @@ export default function AdminPage() {
             <EmptyState title="No scan records found" description={flaggedOnly ? 'No reports match the current filter.' : 'The audit log is empty.'} />
           ) : (
             <div className="max-h-[380px] overflow-auto">
-              <table className="w-full min-w-[700px] border-collapse text-left">
+              <table className="w-full min-w-[980px] border-collapse text-left">
                 <thead className="sticky top-0 bg-slate-50">
                   <tr className="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                    <th className="px-4 py-3">URL / owner</th><th className="px-4 py-3">Prediction</th><th className="px-4 py-3">Report</th><th className="px-4 py-3 text-right">Action</th>
+                    <th className="px-4 py-3">URL / owner</th><th className="px-4 py-3">Prediction</th><th className="px-4 py-3">Report</th><th className="px-4 py-3">Confirmed class</th><th className="px-4 py-3 text-right">Action</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -328,15 +372,33 @@ export default function AdminPage() {
                       </td>
                       <td className="px-4 py-3 text-xs font-semibold capitalize text-slate-700">{scan.prediction} <span className="block text-[10px] font-normal text-slate-500">{Number(scan.confidence).toFixed(2)}%</span></td>
                       <td className="px-4 py-3">
-                        <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${scan.flagStatus === 'pending' ? 'bg-amber-50 text-amber-800' : scan.flagStatus === 'reviewed' ? 'bg-blue-50 text-blue-800' : 'bg-slate-100 text-slate-500'}`}>
+                        <span className={`rounded-full px-2 py-1 text-[10px] font-bold ${scan.flagStatus === 'pending' ? 'bg-amber-50 text-amber-800' : scan.flagStatus === 'reviewed' ? 'bg-teal-50 text-teal-800' : 'bg-slate-100 text-slate-500'}`}>
                           {scan.flagStatus}
                         </span>
                       </td>
+                      <td className="px-4 py-3">
+                        {scan.flagged && scan.flagStatus === 'pending' ? (
+                          <select
+                            aria-label={`Confirmed class for ${scan.url}`}
+                            value={correctionCategories[scan.id] || ''}
+                            onChange={(event) => setCorrectionCategories((previous) => ({
+                              ...previous,
+                              [scan.id]: event.target.value,
+                            }))}
+                            className="h-8 max-w-36 rounded-md border border-slate-200 bg-white px-2 text-[10px] font-semibold text-slate-700 focus:border-teal-600 focus:outline-none focus:ring-2 focus:ring-teal-500/20"
+                          >
+                            <option value="">Select class</option>
+                            {classes.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                          </select>
+                        ) : scan.flagStatus === 'reviewed' && scan.groundTruth ? (
+                          <span className="text-xs font-semibold capitalize text-slate-700">{scan.groundTruth}</span>
+                        ) : <span className="text-[10px] text-slate-400">—</span>}
+                      </td>
                       <td className="px-4 py-3 text-right">
-                        {scan.flagStatus === 'pending' ? (
-                          <button type="button" onClick={() => resolveFlag(scan.id)} disabled={workingId === scan.id} className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[10px] font-bold text-blue-800 hover:bg-blue-100 disabled:opacity-50">
+                        {scan.flagged && scan.flagStatus === 'pending' ? (
+                          <button type="button" onClick={() => resolveFlag(scan.id)} disabled={workingId === scan.id || !correctionCategories[scan.id]} className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-2.5 py-1.5 text-[10px] font-bold text-teal-800 hover:bg-teal-100 disabled:cursor-not-allowed disabled:opacity-50">
                             {workingId === scan.id ? <LoaderCircle size={12} className="animate-spin" /> : <Check size={12} />}
-                            Mark reviewed
+                            Mark Reviewed
                           </button>
                         ) : <span className="text-[10px] text-slate-400">—</span>}
                       </td>
@@ -348,60 +410,6 @@ export default function AdminPage() {
           )}
       </Card>
 
-      <Card className="overflow-hidden">
-        <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-5 py-4">
-          <div>
-            <h2 className="text-sm font-bold text-slate-900">User management</h2>
-            <p className="mt-1 text-xs text-slate-500">Manage roles for registered accounts</p>
-          </div>
-          <span className="rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-600">{users.length} accounts</span>
-        </div>
-        {loading && !users.length ? (
-          <LoadingState label="Loading users…" />
-        ) : users.length === 0 ? (
-          <EmptyState title="No registered accounts" />
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[620px] border-collapse text-left">
-              <thead className="bg-slate-50">
-                <tr className="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
-                  <th className="px-5 py-3">Account</th><th className="px-4 py-3">Status</th><th className="px-4 py-3">Role</th><th className="px-5 py-3 text-right">Manage role</th>
-                </tr>
-              </thead>
-              <tbody>
-                {users.map((account) => {
-                  const isCurrentAdmin = account.id === currentUser?.id
-                  return (
-                    <tr key={account.id} className="border-b border-slate-100 last:border-0">
-                      <td className="px-5 py-3.5">
-                        <p className="text-xs font-bold text-slate-800">{account.name}</p>
-                        <p className="mt-1 text-[11px] text-slate-500">{account.email}</p>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${account.isActive ? 'bg-emerald-50 text-emerald-800' : 'bg-slate-100 text-slate-500'}`}>
-                          {account.isActive ? 'Active' : 'Inactive'}
-                        </span>
-                      </td>
-                      <td className="px-4 py-3.5">
-                        <span className={`inline-flex items-center gap-1.5 text-xs font-semibold ${account.role === 'admin' ? 'text-blue-800' : 'text-slate-600'}`}>
-                          {account.role === 'admin' ? <ShieldCheck size={14} /> : <Users size={14} />}
-                          {account.role}
-                        </span>
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <button type="button" disabled={isCurrentAdmin || workingId === account.id} onClick={() => toggleRole(account)} className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold text-slate-700 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-800 disabled:cursor-not-allowed disabled:opacity-40">
-                          {workingId === account.id ? 'Saving…' : account.role === 'admin' ? 'Make user' : 'Make admin'}
-                        </button>
-                        {isCurrentAdmin && <span className="ml-2 hidden text-[10px] text-slate-400 sm:inline">Current account</span>}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Card>
     </div>
   )
 }

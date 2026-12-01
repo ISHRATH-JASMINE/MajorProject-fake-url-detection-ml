@@ -34,6 +34,7 @@ function serializeScanRecord(record) {
     flagged: value.flagged,
     flagReason: value.flagReason,
     flagStatus: value.flagStatus,
+    groundTruth: value.groundTruth || null,
     createdAt: value.createdAt,
   };
 }

@@ -44,10 +44,10 @@ export default function AuthPage({ mode }) {
   return (
     <div className="mx-auto grid min-h-[calc(100vh-190px)] max-w-5xl items-center gap-8 lg:grid-cols-[1fr_0.85fr]">
       <div className="hidden px-5 lg:block">
-        <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl bg-blue-700 text-white">
+        <div className="mb-5 flex h-12 w-12 items-center justify-center rounded-2xl border border-teal-800 bg-[#11383c] text-teal-300">
           <ShieldCheck size={25} />
         </div>
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-blue-700">Research platform</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-teal-700">Research platform</p>
         <h1 className="mt-3 max-w-md text-4xl font-bold leading-tight tracking-tight text-slate-950">
           A clearer view of URL risk signals.
         </h1>
@@ -67,10 +67,10 @@ export default function AuthPage({ mode }) {
       </div>
 
       <Card className="mx-auto w-full max-w-md p-6 sm:p-8">
-        <Link to="/" className="mb-6 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-blue-700">
+        <Link to="/" className="mb-6 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-teal-700">
           <ArrowLeft size={14} /> Back to scanner
         </Link>
-        <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl bg-blue-50 text-blue-700">
+        <div className="mb-5 flex h-11 w-11 items-center justify-center rounded-xl border border-teal-200 bg-teal-50 text-teal-700">
           {isRegister ? <UserRound size={20} /> : <KeyRound size={20} />}
         </div>
         <h2 className="text-2xl font-bold tracking-tight text-slate-900">
@@ -83,12 +83,12 @@ export default function AuthPage({ mode }) {
           {isRegister && (
             <label className="block text-xs font-semibold text-slate-700">
               Full name
-              <input required minLength={1} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" placeholder="Your name" />
+              <input required minLength={1} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} autoComplete="name" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20" placeholder="Your name" />
             </label>
           )}
           <label className="block text-xs font-semibold text-slate-700">
             Email address
-            <input required type="email" maxLength={320} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" placeholder="you@organization.edu" />
+            <input required type="email" maxLength={320} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20" placeholder="you@organization.edu" />
           </label>
           <div>
             <label htmlFor="password-input" className="block text-xs font-semibold text-slate-700">
@@ -104,7 +104,7 @@ export default function AuthPage({ mode }) {
                 value={password}
                 onChange={(event) => setPassword(event.target.value)}
                 autoComplete={isRegister ? 'new-password' : 'current-password'}
-                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 pr-11 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 pr-11 text-sm font-normal text-slate-800 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20"
                 placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'}
               />
               <button
@@ -112,20 +112,20 @@ export default function AuthPage({ mode }) {
                 onClick={() => setPasswordVisible((visible) => !visible)}
                 aria-label={passwordVisible ? 'Hide password' : 'Show password'}
                 aria-pressed={passwordVisible}
-                className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center rounded-r-xl text-slate-500 transition hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-600"
+                className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center rounded-r-xl text-slate-500 transition hover:text-teal-700 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-teal-600"
               >
                 {passwordVisible ? <EyeOff size={17} /> : <Eye size={17} />}
               </button>
             </span>
           </div>
           <ErrorBanner>{error}</ErrorBanner>
-          <button type="submit" disabled={submitting} className="flex h-11 w-full items-center justify-center rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition hover:bg-blue-800 disabled:opacity-60">
+          <button type="submit" disabled={submitting} className="flex h-11 w-full items-center justify-center rounded-xl bg-teal-600 px-4 text-sm font-semibold text-white transition hover:bg-teal-700 disabled:opacity-60">
             {submitting ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'}
           </button>
         </form>
         <p className="mt-5 text-center text-xs text-slate-500">
           {isRegister ? 'Already have an account?' : 'New to the platform?'}{' '}
-          <Link to={isRegister ? '/login' : '/register'} className="font-bold text-blue-700 hover:text-blue-800">
+          <Link to={isRegister ? '/login' : '/register'} className="font-semibold text-teal-700 hover:text-teal-800">
             {isRegister ? 'Sign in' : 'Create an account'}
           </Link>
         </p>

@@ -127,7 +127,7 @@ router.post('/batch', optionalAuth, async (req, res) => {
     throw new HttpError(400, 'urls must be a non-empty array.');
   }
   const urls = req.body.urls.map(validateUrl);
-  const response = await callMlService('/predict-batch', { urls });
+  const response = await callMlService('/predict/batch', { urls });
   if (!response || !Array.isArray(response.results) || response.results.length !== urls.length) {
     throw new HttpError(502, 'ML service returned an invalid batch response.');
   }
