@@ -59,6 +59,14 @@ const featureLabels = {
   path_host_ratio: 'Path-to-host ratio',
 }
 
+const signalBadgeStyles = {
+  normal: 'bg-emerald-50 text-emerald-700',
+  elevated: 'bg-amber-50 text-amber-800',
+  detected: 'bg-red-50 text-red-700',
+  trusted: 'bg-teal-50 text-teal-800',
+  neutral: 'bg-slate-100 text-slate-600',
+}
+
 function displayFeatureValue(name, value) {
   if (name === 'use_of_ip' || name === 'short_url' || name === 'abnormal_url') {
     return value ? 'Yes' : 'No'
@@ -66,6 +74,20 @@ function displayFeatureValue(name, value) {
   if (typeof value !== 'number') return String(value)
   if (Number.isInteger(value)) return value.toLocaleString()
   return value.toFixed(4)
+}
+
+function SignalMetric({ label, value, status, tone }) {
+  return (
+    <div className="rounded-lg border border-slate-200 bg-slate-50/70 p-3">
+      <div className="flex items-start justify-between gap-2">
+        <dt className="text-[10px] font-bold uppercase tracking-wide text-slate-500">{label}</dt>
+        <span className={`shrink-0 rounded-full px-2 py-0.5 text-[9px] font-bold ${signalBadgeStyles[tone]}`}>
+          {status}
+        </span>
+      </div>
+      <dd className="mt-2 text-sm font-bold tabular-nums text-slate-900">{value}</dd>
+    </div>
+  )
 }
 
 export default function ScanResult({ result, onResultUpdate, onReset }) {
@@ -77,6 +99,7 @@ export default function ScanResult({ result, onResultUpdate, onReset }) {
   const [locallyReported, setLocallyReported] = useState(false)
 
   const featureEntries = Object.entries(result?.extractedFeatures || {})
+  const lexicalSignals = result?.lexicalSignals
   const canReport = Boolean(result && user && result.userId === user.id)
   const reported = locallyReported || Boolean(result?.flagged || result?.flagStatus === 'pending')
 
@@ -168,6 +191,92 @@ export default function ScanResult({ result, onResultUpdate, onReset }) {
 
         {result && (
           <>
+            {lexicalSignals && (
+              <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
+                <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h3 className="text-sm font-bold text-slate-900">Lexical Risk Signals</h3>
+                    <p className="mt-1 text-[11px] text-slate-500">
+                      Explainable URL and host characteristics from this scan.
+                    </p>
+                  </div>
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-600">
+                    Lexical analysis
+                  </span>
+                </div>
+
+                <dl className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-5">
+                  <SignalMetric
+                    label="URL Length"
+                    value={`${lexicalSignals.urlLength} chars`}
+                    status={lexicalSignals.urlLength > 120 ? 'Elevated' : 'Normal'}
+                    tone={lexicalSignals.urlLength > 120 ? 'elevated' : 'normal'}
+                  />
+                  <SignalMetric
+                    label="Subdomains"
+                    value={lexicalSignals.subdomainCount}
+                    status={lexicalSignals.subdomainCount > 2 ? 'Elevated' : 'Normal'}
+                    tone={lexicalSignals.subdomainCount > 2 ? 'elevated' : 'normal'}
+                  />
+                  <SignalMetric
+                    label="Digits / Special Chars"
+                    value={`${lexicalSignals.digitCount} / ${lexicalSignals.specialCharCount}`}
+                    status={
+                      lexicalSignals.digitCount > 5 || lexicalSignals.specialCharCount > 8
+                        ? 'Elevated'
+                        : 'Normal'
+                    }
+                    tone={
+                      lexicalSignals.digitCount > 5 || lexicalSignals.specialCharCount > 8
+                        ? 'elevated'
+                        : 'normal'
+                    }
+                  />
+                  <SignalMetric
+                    label="IP Host Check"
+                    value={lexicalSignals.hasIpAddress ? 'IP address found' : 'No IP address'}
+                    status={lexicalSignals.hasIpAddress ? 'Detected' : 'Normal'}
+                    tone={lexicalSignals.hasIpAddress ? 'detected' : 'normal'}
+                  />
+                  <SignalMetric
+                    label="Domain Reputation"
+                    value={lexicalSignals.trustedDomainMatch ? 'Trusted domain' : 'No trusted match'}
+                    status={lexicalSignals.trustedDomainMatch ? 'Verified Trusted' : 'Unverified'}
+                    tone={lexicalSignals.trustedDomainMatch ? 'trusted' : 'neutral'}
+                  />
+                </dl>
+
+                <div className="mt-3 rounded-lg border border-slate-200 bg-white px-3 py-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[10px] font-bold uppercase tracking-wide text-slate-500">
+                      Detected Risk Tokens
+                    </p>
+                    <span className={`rounded-full px-2 py-0.5 text-[9px] font-bold ${
+                      lexicalSignals.suspiciousKeywords.length
+                        ? signalBadgeStyles.detected
+                        : signalBadgeStyles.normal
+                    }`}>
+                      {lexicalSignals.suspiciousKeywords.length ? 'Detected' : 'Normal'}
+                    </span>
+                  </div>
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {lexicalSignals.suspiciousKeywords.length ? (
+                      lexicalSignals.suspiciousKeywords.map((keyword) => (
+                        <span
+                          key={keyword}
+                          className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 font-mono text-[10px] font-semibold text-amber-800"
+                        >
+                          {keyword}
+                        </span>
+                      ))
+                    ) : (
+                      <span className="text-xs text-slate-500">No configured risk tokens found.</span>
+                    )}
+                  </div>
+                </div>
+              </section>
+            )}
+
             <div className="rounded-lg border border-slate-200 bg-white">
               <dl className="grid divide-y divide-slate-100 md:grid-cols-2 md:divide-y-0 xl:grid-cols-[1.25fr_0.8fr_1.1fr_1.2fr]">
                 <div className="min-w-0 px-4 py-3 md:border-b md:border-slate-100 xl:border-b-0 xl:border-r">

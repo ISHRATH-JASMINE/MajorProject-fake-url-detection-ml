@@ -92,6 +92,25 @@ function validatePrediction(result, expectedUrl) {
   ) {
     throw new HttpError(502, 'ML service returned an invalid inference time.');
   }
+  const lexicalSignals = result.lexical_signals;
+  const signalCounts = lexicalSignals && [
+    lexicalSignals.url_length,
+    lexicalSignals.hostname_length,
+    lexicalSignals.subdomain_count,
+    lexicalSignals.digit_count,
+    lexicalSignals.special_char_count,
+  ];
+  if (
+    !lexicalSignals ||
+    typeof lexicalSignals !== 'object' ||
+    !signalCounts.every((value) => Number.isInteger(value) && value >= 0) ||
+    typeof lexicalSignals.has_ip_address !== 'boolean' ||
+    !Array.isArray(lexicalSignals.suspicious_keywords) ||
+    lexicalSignals.suspicious_keywords.some((keyword) => typeof keyword !== 'string') ||
+    typeof lexicalSignals.trusted_domain_match !== 'boolean'
+  ) {
+    throw new HttpError(502, 'ML service returned invalid lexical risk signals.');
+  }
 
   return {
     url: result.url,
@@ -99,6 +118,16 @@ function validatePrediction(result, expectedUrl) {
     confidence: result.confidence,
     probabilities: result.probabilities,
     extractedFeatures: result.extracted_features,
+    lexicalSignals: {
+      urlLength: lexicalSignals.url_length,
+      hostnameLength: lexicalSignals.hostname_length,
+      subdomainCount: lexicalSignals.subdomain_count,
+      digitCount: lexicalSignals.digit_count,
+      specialCharCount: lexicalSignals.special_char_count,
+      hasIpAddress: lexicalSignals.has_ip_address,
+      suspiciousKeywords: lexicalSignals.suspicious_keywords,
+      trustedDomainMatch: lexicalSignals.trusted_domain_match,
+    },
     inferenceTimeMs: result.inference_time_ms,
   };
 }

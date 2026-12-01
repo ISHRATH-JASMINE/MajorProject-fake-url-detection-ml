@@ -1,3 +1,4 @@
+import ipaddress
 import json
 import math
 import re
@@ -69,6 +70,18 @@ EXECUTABLE_PATH_EXTENSION = re.compile(
     r"\.(?:exe|msi|bat|cmd|scr|dll|ps1|vbs|js|jar|apk|dmg|pkg|sh|bin|hta|iso|com)(?:$|/)",
     re.IGNORECASE,
 )
+LEXICAL_SIGNAL_TOKENS = (
+    "login",
+    "verify",
+    "update",
+    "secure",
+    "account",
+    "banking",
+    "bank",
+    "cmd",
+    "exe",
+    "php",
+)
 EXPECTED_CLASSES = {"benign", "defacement", "malware", "phishing"}
 
 
@@ -80,12 +93,24 @@ class PredictBatchRequest(BaseModel):
     urls: list[str] = Field(min_length=1)
 
 
+class LexicalSignals(BaseModel):
+    url_length: int
+    hostname_length: int
+    subdomain_count: int
+    digit_count: int
+    special_char_count: int
+    has_ip_address: bool
+    suspicious_keywords: list[str]
+    trusted_domain_match: bool
+
+
 class PredictionResponse(BaseModel):
     url: str
     prediction: str
     confidence: float
     probabilities: dict[str, float]
     extracted_features: dict[str, int | float]
+    lexical_signals: LexicalSignals
     inference_time_ms: float
 
 
@@ -184,9 +209,43 @@ def _is_trusted_domain_url(url: str) -> bool:
     )
 
 
+def _extract_lexical_signals(url: str, trusted_domain_match: bool) -> LexicalSignals:
+    try:
+        parsed_url = urlparse(url)
+        if not parsed_url.netloc:
+            parsed_url = urlparse(f"//{url}")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="The URL is malformed.") from exc
+
+    hostname = (parsed_url.hostname or "").rstrip(".").lower()
+    try:
+        ipaddress.ip_address(hostname)
+        has_ip_address = True
+    except ValueError:
+        has_ip_address = False
+
+    hostname_labels = hostname.split(".") if hostname else []
+    return LexicalSignals(
+        url_length=len(url),
+        hostname_length=len(hostname),
+        subdomain_count=(
+            max(len(hostname_labels) - 2, 0) if hostname_labels and not has_ip_address else 0
+        ),
+        digit_count=sum(character.isdigit() for character in url),
+        special_char_count=sum(url.count(character) for character in SPECIAL_CHARACTERS),
+        has_ip_address=has_ip_address,
+        suspicious_keywords=[
+            token for token in LEXICAL_SIGNAL_TOKENS if token in url.lower()
+        ],
+        trusted_domain_match=trusted_domain_match,
+    )
+
+
 def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
     responses: dict[int, PredictionResponse] = {}
-    pending: list[tuple[int, str, str, dict[str, int | float], float]] = []
+    pending: list[
+        tuple[int, str, str, dict[str, int | float], LexicalSignals, float]
+    ] = []
     encoded_classes = np.asarray(state.model.classes_, dtype=int)
     class_names = [
         str(class_name)
@@ -200,7 +259,9 @@ def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
             raise HTTPException(status_code=422, detail="URL must not be blank.")
 
         features = _extract_lexical_features(model_url, state.lexical_feature_names)
-        if _is_trusted_domain_url(model_url):
+        trusted_domain_match = _is_trusted_domain_url(model_url)
+        lexical_signals = _extract_lexical_signals(model_url, trusted_domain_match)
+        if trusted_domain_match:
             responses[index] = PredictionResponse(
                 url=original_url,
                 prediction="benign",
@@ -210,23 +271,33 @@ def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
                     for class_name in class_names
                 },
                 extracted_features=features,
+                lexical_signals=lexical_signals,
                 inference_time_ms=round((time.perf_counter() - started_at) * 1000, 3),
             )
         else:
             feature_elapsed = time.perf_counter() - started_at
-            pending.append((index, original_url, model_url, features, feature_elapsed))
+            pending.append(
+                (
+                    index,
+                    original_url,
+                    model_url,
+                    features,
+                    lexical_signals,
+                    feature_elapsed,
+                )
+            )
 
     if pending:
         lexical_matrix = np.asarray(
             [
                 [features[name] for name in state.lexical_feature_names]
-                for _, _, _, features, _ in pending
+                for _, _, _, features, _, _ in pending
             ],
             dtype=np.float64,
         )
         inference_started_at = time.perf_counter()
         tfidf_matrix = state.vectorizer.transform(
-            [model_url for _, _, model_url, _, _ in pending]
+            [model_url for _, _, model_url, _, _, _ in pending]
         ).toarray()
         combined_matrix = np.hstack((lexical_matrix, tfidf_matrix))
         feature_frame = pd.DataFrame(combined_matrix, columns=state.feature_names)
@@ -236,9 +307,14 @@ def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
             (time.perf_counter() - inference_started_at) * 1000 / len(pending)
         )
 
-        for row_index, (input_index, original_url, _, features, feature_elapsed) in enumerate(
-            pending
-        ):
+        for row_index, (
+            input_index,
+            original_url,
+            _,
+            features,
+            lexical_signals,
+            feature_elapsed,
+        ) in enumerate(pending):
             probabilities = {
                 class_name: round(float(probability) * 100, 2)
                 for class_name, probability in zip(
@@ -254,6 +330,7 @@ def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
                 ),
                 probabilities=probabilities,
                 extracted_features=features,
+                lexical_signals=lexical_signals,
                 inference_time_ms=round(
                     feature_elapsed * 1000 + shared_inference_time_ms, 3
                 ),

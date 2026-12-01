@@ -114,6 +114,35 @@ class FeatureParityTests(unittest.TestCase):
         )
         self.assertEqual(state.model.prediction_calls, 1)
 
+    def test_prediction_includes_lexical_risk_signals(self):
+        state, _ = self._state(["count_http"])
+        trusted_url = "https://docs.python.org/3/library/urllib.parse.html"
+        trusted = _predict_url(trusted_url, state).lexical_signals
+
+        self.assertEqual(trusted.url_length, len(trusted_url))
+        self.assertEqual(trusted.hostname_length, len("docs.python.org"))
+        self.assertEqual(trusted.subdomain_count, 1)
+        self.assertFalse(trusted.has_ip_address)
+        self.assertTrue(trusted.trusted_domain_match)
+        self.assertEqual(trusted.suspicious_keywords, [])
+
+        suspicious_url = "https://secure-login.example.net/verify?account=123/index.php"
+        suspicious = _predict_url(suspicious_url, state).lexical_signals
+        self.assertEqual(suspicious.digit_count, 3)
+        self.assertEqual(suspicious.special_char_count, 3)
+        self.assertFalse(suspicious.trusted_domain_match)
+        self.assertEqual(
+            suspicious.suspicious_keywords,
+            ["login", "verify", "secure", "account", "php"],
+        )
+
+        ip_signals = _predict_url(
+            "http://192.168.1.10:8080/cmd.exe", state
+        ).lexical_signals
+        self.assertTrue(ip_signals.has_ip_address)
+        self.assertEqual(ip_signals.subdomain_count, 0)
+        self.assertEqual(ip_signals.suspicious_keywords, ["cmd", "exe"])
+
     def test_batch_endpoint_is_exposed_and_legacy_path_remains_available(self):
         paths = {route.path for route in app.routes}
 

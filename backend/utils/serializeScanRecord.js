@@ -9,6 +9,9 @@ function serializeScanRecord(record) {
   const value = typeof record.toObject === 'function'
     ? record.toObject({ flattenMaps: true })
     : record;
+  const lexicalSignals = value.lexicalSignals && typeof value.lexicalSignals.toObject === 'function'
+    ? value.lexicalSignals.toObject()
+    : value.lexicalSignals;
   const populatedUser = value.userId && value.userId._id && value.userId.name
     ? {
         id: value.userId._id.toString(),
@@ -30,6 +33,7 @@ function serializeScanRecord(record) {
     confidence: value.confidence,
     probabilities: plainObject(value.probabilities),
     extractedFeatures: plainObject(value.extractedFeatures),
+    ...(lexicalSignals ? { lexicalSignals } : {}),
     inferenceTimeMs: value.inferenceTimeMs,
     flagged: value.flagged,
     flagReason: value.flagReason,
