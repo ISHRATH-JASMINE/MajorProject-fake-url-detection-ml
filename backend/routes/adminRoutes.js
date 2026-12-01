@@ -19,15 +19,93 @@ const CLASS_DISPLAY_NAMES = {
 router.use(protect, adminOnly);
 
 router.get('/stats', async (req, res) => {
-  const [totalScans, totalUsers, pendingFlags, distribution] = await Promise.all([
-    ScanRecord.countDocuments(),
+  const [analytics, totalUsers, pendingFlags] = await Promise.all([
+    ScanRecord.aggregate([
+      {
+        $set: {
+          hostname: {
+            $let: {
+              vars: {
+                match: {
+                  $regexFind: {
+                    input: '$url',
+                    regex: /^https?:\/\/(?:[^/@]+@)?(\[[^\]]+\]|[^/:?#]+)/i,
+                  },
+                },
+              },
+              in: {
+                $toLower: {
+                  $ifNull: [{ $arrayElemAt: ['$$match.captures', 0] }, ''],
+                },
+              },
+            },
+          },
+        },
+      },
+      {
+        $facet: {
+          summary: [
+            {
+              $group: {
+                _id: null,
+                totalScans: { $sum: 1 },
+                averageInferenceLatencyMs: { $avg: '$inferenceTimeMs' },
+                averageModelConfidence: { $avg: '$confidence' },
+              },
+            },
+            { $project: { _id: 0 } },
+          ],
+          distribution: [
+            { $group: { _id: '$prediction', count: { $sum: 1 } } },
+          ],
+          topDomains: [
+            { $match: { hostname: { $ne: '' } } },
+            { $group: { _id: '$hostname', count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+            { $limit: 5 },
+            { $project: { _id: 0, domain: '$_id', count: 1 } },
+          ],
+          topTlds: [
+            { $match: { hostname: { $ne: '' } } },
+            {
+              $match: {
+                $expr: {
+                  $regexMatch: {
+                    input: '$hostname',
+                    regex: /\./,
+                  },
+                },
+              },
+            },
+            {
+              $set: {
+                tld: { $arrayElemAt: [{ $split: ['$hostname', '.'] }, -1] },
+              },
+            },
+            {
+              $match: {
+                $expr: {
+                  $and: [
+                    { $regexMatch: { input: '$tld', regex: /^[a-z0-9-]{2,63}$/i } },
+                    { $regexMatch: { input: '$tld', regex: /[a-z]/i } },
+                  ],
+                },
+              },
+            },
+            { $group: { _id: '$tld', count: { $sum: 1 } } },
+            { $sort: { count: -1, _id: 1 } },
+            { $limit: 5 },
+            { $project: { _id: 0, tld: '$_id', count: 1 } },
+          ],
+        },
+      },
+    ]),
     User.countDocuments(),
     ScanRecord.countDocuments({ flagged: true, flagStatus: 'pending' }),
-    ScanRecord.aggregate([
-      { $group: { _id: '$prediction', count: { $sum: 1 } } },
-    ]),
   ]);
 
+  const [summary = {}] = analytics[0]?.summary || [];
+  const distribution = analytics[0]?.distribution || [];
   const classDistribution = Object.fromEntries(
     SCAN_CLASSES.map((label) => [CLASS_DISPLAY_NAMES[label], 0])
   );
@@ -37,7 +115,16 @@ router.get('/stats', async (req, res) => {
     }
   }
 
-  return res.json({ totalScans, classDistribution, totalUsers, pendingFlags });
+  return res.json({
+    totalScans: summary.totalScans || 0,
+    averageInferenceLatencyMs: summary.averageInferenceLatencyMs ?? null,
+    averageModelConfidence: summary.averageModelConfidence ?? null,
+    classDistribution,
+    topDomains: analytics[0]?.topDomains || [],
+    topTlds: analytics[0]?.topTlds || [],
+    totalUsers,
+    pendingFlags,
+  });
 });
 
 router.get('/scans', async (req, res) => {

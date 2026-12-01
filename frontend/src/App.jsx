@@ -22,8 +22,9 @@ function RequireAuth() {
 
 function RequireAdmin() {
   const { user, loading } = useAuth()
+  const location = useLocation()
   if (loading) return <LoadingState label="Checking administrator access…" />
-  if (!user) return <Navigate to="/login" replace />
+  if (!user) return <Navigate to="/login" replace state={{ from: location }} />
   if (user.role !== 'admin') return <Navigate to="/" replace />
   return <Outlet />
 }

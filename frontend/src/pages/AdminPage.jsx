@@ -3,6 +3,9 @@ import {
   BarChart3,
   Check,
   CircleAlert,
+  Clock3,
+  Download,
+  Globe2,
   LoaderCircle,
   RefreshCw,
   Shield,
@@ -30,6 +33,47 @@ const classColors = {
 function formatDate(value) {
   if (!value) return '—'
   return new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value))
+}
+
+function csvCell(value) {
+  const text = String(value ?? '')
+  const firstCharacter = text.trimStart().charAt(0)
+  const safeText = ['=', '+', '-', '@'].includes(firstCharacter) ? `'${text}` : text
+  return `"${safeText.replaceAll('"', '""')}"`
+}
+
+function exportAuditLog(scans) {
+  const headers = [
+    'URL',
+    'Prediction',
+    'Confidence (%)',
+    'Flag Status',
+    'Flag Reason',
+    'Owner Name',
+    'Owner Email',
+    'Scanned At',
+    'Inference Time (ms)',
+  ]
+  const rows = scans.map((scan) => [
+    scan.url,
+    scan.prediction,
+    scan.confidence,
+    scan.flagStatus,
+    scan.flagReason,
+    scan.user?.name,
+    scan.user?.email,
+    scan.createdAt,
+    scan.inferenceTimeMs,
+  ])
+  const content = `\uFEFF${[headers, ...rows].map((row) => row.map(csvCell).join(',')).join('\r\n')}`
+  const objectUrl = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' }))
+  const link = document.createElement('a')
+  link.href = objectUrl
+  link.download = `scan-audit-${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.append(link)
+  link.click()
+  link.remove()
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 0)
 }
 
 function DistributionTooltip({ active, payload }) {
@@ -133,14 +177,28 @@ export default function AdminPage() {
 
       <ErrorBanner className="mb-5">{error}</ErrorBanner>
 
-      <section className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         <StatCard label="Total scans" value={stats?.totalScans?.toLocaleString() ?? '—'} note="All recorded classifications" icon={BarChart3} tone="blue" />
         <StatCard label="Threat detections" value={stats ? threatCount.toLocaleString() : '—'} note="Non-benign predictions" icon={CircleAlert} tone="red" />
         <StatCard label="Registered users" value={stats?.totalUsers?.toLocaleString() ?? '—'} note="Accounts in the platform" icon={Users} tone="violet" />
         <StatCard label="Pending reports" value={stats?.pendingFlags?.toLocaleString() ?? '—'} note="Awaiting administrator review" icon={Shield} tone="amber" />
+        <StatCard
+          label="Avg Inference Latency (ms)"
+          value={stats?.averageInferenceLatencyMs == null ? '—' : Number(stats.averageInferenceLatencyMs).toFixed(2)}
+          note="Mean processing time per scan"
+          icon={Clock3}
+          tone="blue"
+        />
+        <StatCard
+          label="Avg Model Confidence (%)"
+          value={stats?.averageModelConfidence == null ? '—' : `${Number(stats.averageModelConfidence).toFixed(2)}%`}
+          note="Mean top-class confidence"
+          icon={ShieldCheck}
+          tone="green"
+        />
       </section>
 
-      <section className="mb-6 grid gap-5 xl:grid-cols-[0.8fr_1.2fr]">
+      <section className="mb-6 grid gap-5 xl:grid-cols-2">
         <Card className="p-5">
           <div className="mb-2">
             <h2 className="text-sm font-bold text-slate-900">Threat distribution</h2>
@@ -177,16 +235,76 @@ export default function AdminPage() {
           )}
         </Card>
 
-        <Card className="overflow-hidden">
+        <Card className="p-5">
+          <div className="mb-4 flex items-start gap-3">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-700">
+              <Globe2 size={17} />
+            </span>
+            <div>
+              <h2 className="text-sm font-bold text-slate-900">Top Scanned Domains &amp; TLDs</h2>
+              <p className="mt-1 text-xs text-slate-500">Most frequent hostnames and URL extensions</p>
+            </div>
+          </div>
+          {loading && !stats ? (
+            <LoadingState label="Loading domain summary…" />
+          ) : !stats?.topDomains?.length && !stats?.topTlds?.length ? (
+            <EmptyState title="No scan domain data yet" description="Hostnames and TLDs will appear after scans are recorded." />
+          ) : (
+            <div className="grid gap-5 sm:grid-cols-2">
+              <div>
+                <h3 className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Top hostnames</h3>
+                <ol className="space-y-2">
+                  {(stats.topDomains || []).map((item, index) => (
+                    <li key={item.domain} className="flex items-center justify-between gap-3 text-xs">
+                      <span className="min-w-0 truncate text-slate-700" title={item.domain}>
+                        <span className="mr-2 font-mono text-[10px] text-slate-400">{index + 1}.</span>
+                        {item.domain}
+                      </span>
+                      <span className="shrink-0 font-bold tabular-nums text-slate-800">{Number(item.count).toLocaleString()}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+              <div>
+                <h3 className="mb-2 text-[10px] font-bold uppercase tracking-wider text-slate-500">Top TLDs</h3>
+                <ol className="space-y-2">
+                  {(stats.topTlds || []).map((item, index) => (
+                    <li key={item.tld} className="flex items-center justify-between gap-3 text-xs">
+                      <span className="text-slate-700">
+                        <span className="mr-2 font-mono text-[10px] text-slate-400">{index + 1}.</span>
+                        .{item.tld}
+                      </span>
+                      <span className="font-bold tabular-nums text-slate-800">{Number(item.count).toLocaleString()}</span>
+                    </li>
+                  ))}
+                </ol>
+              </div>
+            </div>
+          )}
+        </Card>
+      </section>
+
+      <Card className="mb-6 overflow-hidden">
           <div className="flex flex-col gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <h2 className="text-sm font-bold text-slate-900">Global scan audit log</h2>
               <p className="mt-1 text-xs text-slate-500">Review classifications and user-submitted reports</p>
             </div>
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
-              <input type="checkbox" checked={flaggedOnly} onChange={(event) => setFlaggedOnly(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-500" />
-              Flagged reports only
-            </label>
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
+                <input type="checkbox" checked={flaggedOnly} onChange={(event) => setFlaggedOnly(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-blue-700 focus:ring-blue-500" />
+                Flagged reports only
+              </label>
+              <button
+                type="button"
+                onClick={() => exportAuditLog(scans)}
+                disabled={loading || !scans.length}
+                className="inline-flex h-9 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <Download size={14} />
+                Export Audit Log (CSV)
+              </button>
+            </div>
           </div>
           {loading && !scans.length ? (
             <LoadingState label="Loading scan log…" />
@@ -228,8 +346,7 @@ export default function AdminPage() {
               </table>
             </div>
           )}
-        </Card>
-      </section>
+      </Card>
 
       <Card className="overflow-hidden">
         <div className="flex items-center justify-between gap-4 border-b border-slate-100 px-5 py-4">

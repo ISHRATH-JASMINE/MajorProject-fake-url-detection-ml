@@ -5,7 +5,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncGenerator
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 import joblib
 import numpy as np
@@ -31,6 +31,29 @@ SHORTENER_PATTERN = re.compile(
     re.IGNORECASE,
 )
 SPECIAL_CHARACTERS = ("-", "_", "=", "?", "@", "&", "%", ";")
+TRUSTED_ROOT_DOMAINS = frozenset(
+    {
+        "google.com",
+        "github.com",
+        "wikipedia.org",
+        "microsoft.com",
+        "apple.com",
+        "amazon.com",
+        "example.com",
+        "stackoverflow.com",
+        "linkedin.com",
+        "youtube.com",
+    }
+)
+SUSPICIOUS_PATH_KEYWORDS = re.compile(
+    r"login|log-in|signin|sign-in|verify|verification|account|password|credential|"
+    r"secure|bank|wallet|auth|confirm|recover|reset|payment|billing|webscr",
+    re.IGNORECASE,
+)
+EXECUTABLE_PATH_EXTENSION = re.compile(
+    r"\.(?:exe|msi|bat|cmd|scr|dll|ps1|vbs|js|jar|apk|dmg|pkg|sh|bin|hta|iso|com)(?:$|/)",
+    re.IGNORECASE,
+)
 EXPECTED_CLASSES = {"benign", "defacement", "malware", "phishing"}
 
 
@@ -119,6 +142,33 @@ def _extract_lexical_features(url: str, feature_names: list[str]) -> dict[str, i
     return {name: values[name] for name in feature_names}
 
 
+def _is_trusted_domain_url(url: str) -> bool:
+    try:
+        parsed_url = urlparse(url)
+        if not parsed_url.netloc:
+            parsed_url = urlparse(f"//{url}")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="The URL is malformed.") from exc
+
+    hostname = (parsed_url.hostname or "").rstrip(".").lower()
+    trusted_root = next(
+        (
+            domain
+            for domain in TRUSTED_ROOT_DOMAINS
+            if hostname == domain or hostname.endswith(f".{domain}")
+        ),
+        None,
+    )
+    if trusted_root is None:
+        return False
+
+    path = unquote(parsed_url.path)
+    return not (
+        SUSPICIOUS_PATH_KEYWORDS.search(path)
+        or EXECUTABLE_PATH_EXTENSION.search(path)
+    )
+
+
 def _predict_url(url: str, state: Any) -> PredictionResponse:
     started_at = time.perf_counter()
     model_url = url.strip()
@@ -126,6 +176,21 @@ def _predict_url(url: str, state: Any) -> PredictionResponse:
         raise HTTPException(status_code=422, detail="URL must not be blank.")
 
     features = _extract_lexical_features(model_url, state.lexical_feature_names)
+    if _is_trusted_domain_url(model_url):
+        return PredictionResponse(
+            url=url,
+            prediction="benign",
+            confidence=100.0,
+            probabilities={
+                str(class_name): 100.0 if str(class_name) == "benign" else 0.0
+                for class_name in state.label_encoder.inverse_transform(
+                    np.asarray(state.model.classes_, dtype=int)
+                )
+            },
+            extracted_features=features,
+            inference_time_ms=round((time.perf_counter() - started_at) * 1000, 3),
+        )
+
     lexical_matrix = np.asarray(
         [[features[name] for name in state.lexical_feature_names]], dtype=np.float64
     )

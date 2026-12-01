@@ -7,3 +7,5 @@ ml/ml_file/input_dataset_200k.csv
 ml/dataset/
 dist/
 ml/ml_file/artifacts/*.joblib
+.vscode/
+.github/

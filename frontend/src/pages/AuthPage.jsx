@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { ArrowLeft, KeyRound, ShieldCheck, UserRound } from 'lucide-react'
+import { ArrowLeft, Eye, EyeOff, KeyRound, ShieldCheck, UserRound } from 'lucide-react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { api, getErrorMessage } from '../api'
 import { useAuth } from '../auth/authStore'
@@ -13,11 +13,12 @@ export default function AuthPage({ mode }) {
   const [name, setName] = useState('')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
+  const [passwordVisible, setPasswordVisible] = useState(false)
   const [error, setError] = useState('')
   const [submitting, setSubmitting] = useState(false)
 
   if (!authLoading && user) {
-    return <Navigate to="/" replace />
+    return <Navigate to={user.role === 'admin' ? '/admin' : '/'} replace />
   }
 
   async function submit(event) {
@@ -29,7 +30,10 @@ export default function AuthPage({ mode }) {
       const payload = isRegister ? { name, email, password } : { email, password }
       const { data } = await api.post(path, payload)
       signIn(data)
-      navigate(location.state?.from?.pathname || '/', { replace: true })
+      const destination = data.user?.role === 'admin'
+        ? '/admin'
+        : location.state?.from?.pathname || '/'
+      navigate(destination, { replace: true })
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
@@ -86,10 +90,34 @@ export default function AuthPage({ mode }) {
             Email address
             <input required type="email" maxLength={320} value={email} onChange={(event) => setEmail(event.target.value)} autoComplete="email" className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" placeholder="you@organization.edu" />
           </label>
-          <label className="block text-xs font-semibold text-slate-700">
-            Password
-            <input required type="password" minLength={8} maxLength={72} value={password} onChange={(event) => setPassword(event.target.value)} autoComplete={isRegister ? 'new-password' : 'current-password'} className="mt-1.5 h-11 w-full rounded-xl border border-slate-200 bg-white px-3 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100" placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'} />
-          </label>
+          <div>
+            <label htmlFor="password-input" className="block text-xs font-semibold text-slate-700">
+              Password
+            </label>
+            <span className="relative mt-1.5 block">
+              <input
+                id="password-input"
+                required
+                type={passwordVisible ? 'text' : 'password'}
+                minLength={8}
+                maxLength={72}
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete={isRegister ? 'new-password' : 'current-password'}
+                className="h-11 w-full rounded-xl border border-slate-200 bg-white px-3 pr-11 text-sm font-normal text-slate-800 outline-none focus:border-blue-500 focus:ring-4 focus:ring-blue-100"
+                placeholder={isRegister ? 'At least 8 characters' : 'Enter your password'}
+              />
+              <button
+                type="button"
+                onClick={() => setPasswordVisible((visible) => !visible)}
+                aria-label={passwordVisible ? 'Hide password' : 'Show password'}
+                aria-pressed={passwordVisible}
+                className="absolute inset-y-0 right-0 inline-flex w-11 items-center justify-center rounded-r-xl text-slate-500 transition hover:text-blue-700 focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-blue-600"
+              >
+                {passwordVisible ? <EyeOff size={17} /> : <Eye size={17} />}
+              </button>
+            </span>
+          </div>
           <ErrorBanner>{error}</ErrorBanner>
           <button type="submit" disabled={submitting} className="flex h-11 w-full items-center justify-center rounded-xl bg-blue-700 px-4 text-sm font-bold text-white transition hover:bg-blue-800 disabled:opacity-60">
             {submitting ? 'Please wait…' : isRegister ? 'Create account' : 'Sign in'}
