@@ -19,7 +19,9 @@ function formatDate(value) {
 export default function HistoryPage() {
   const [category, setCategory] = useState('')
   const [search, setSearch] = useState('')
+  const [page, setPage] = useState(1)
   const [scans, setScans] = useState([])
+  const [pagination, setPagination] = useState({ total: 0, totalPages: 0 })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
 
@@ -29,11 +31,18 @@ export default function HistoryPage() {
       setLoading(true)
       setError('')
       try {
-        const params = {}
+        const params = { page, limit: 20 }
         if (category) params.category = category
         if (search.trim()) params.search = search.trim()
         const { data } = await api.get('/scans/history', { params })
-        if (active) setScans(data.scans)
+        const items = Array.isArray(data) ? data : data.scans || data.items || []
+        if (active) {
+          setScans(items)
+          setPagination({
+            total: Number(data.total ?? items.length),
+            totalPages: Number(data.totalPages ?? (items.length ? 1 : 0)),
+          })
+        }
       } catch (requestError) {
         if (active) setError(getErrorMessage(requestError))
       } finally {
@@ -45,7 +54,7 @@ export default function HistoryPage() {
       active = false
       window.clearTimeout(timer)
     }
-  }, [category, search])
+  }, [category, page, search])
 
   return (
     <div>
@@ -66,11 +75,11 @@ export default function HistoryPage() {
             <label className="relative block">
               <span className="sr-only">Search URL history</span>
               <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search scanned URLs…" className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 sm:w-64" />
+              <input value={search} onChange={(event) => { setSearch(event.target.value); setPage(1) }} placeholder="Search scanned URLs…" className="h-10 w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 text-xs text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 sm:w-64" />
             </label>
             <label>
               <span className="sr-only">Filter by prediction category</span>
-              <select value={category} onChange={(event) => setCategory(event.target.value)} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 sm:w-44">
+              <select value={category} onChange={(event) => { setCategory(event.target.value); setPage(1) }} className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-xs font-semibold text-slate-700 outline-none focus:border-teal-600 focus:ring-2 focus:ring-teal-500/20 sm:w-44">
                 <option value="">All categories</option>
                 <option value="benign">Benign</option>
                 <option value="phishing">Phishing</option>
@@ -126,6 +135,17 @@ export default function HistoryPage() {
                 ))}
               </tbody>
             </table>
+          </div>
+        )}
+        {pagination.totalPages > 1 && (
+          <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3">
+            <p className="text-xs text-slate-500">
+              {pagination.total.toLocaleString()} scans · page {page} of {pagination.totalPages}
+            </p>
+            <div className="flex gap-2">
+              <button type="button" onClick={() => setPage((current) => current - 1)} disabled={page <= 1} className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 disabled:opacity-40">Previous</button>
+              <button type="button" onClick={() => setPage((current) => current + 1)} disabled={page >= pagination.totalPages} className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 disabled:opacity-40">Next</button>
+            </div>
           </div>
         )}
       </Card>

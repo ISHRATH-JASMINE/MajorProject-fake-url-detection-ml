@@ -41,13 +41,13 @@ export default function AdminUsersPage() {
     ))
   }, [query, users])
 
-  async function toggleRole(account) {
-    const role = account.role === 'admin' ? 'user' : 'admin'
+  async function removeUser(account) {
+    if (!window.confirm(`Remove ${account.name}? This action cannot be undone.`)) return
     setWorkingId(account.id)
     setError('')
     try {
-      const { data } = await api.patch(`/admin/users/${account.id}/role`, { role })
-      setUsers((previous) => previous.map((item) => item.id === account.id ? data.user : item))
+      await api.delete(`/admin/users/${account.id}`)
+      await loadUsers()
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
@@ -129,7 +129,7 @@ export default function AdminUsersPage() {
                   <th className="px-4 py-3">Status</th>
                   <th className="px-4 py-3">Role</th>
                   <th className="px-4 py-3 text-right">Total scans</th>
-                  <th className="px-5 py-3 text-right">Manage role</th>
+                  <th className="px-5 py-3 text-right">User actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -159,12 +159,15 @@ export default function AdminUsersPage() {
                         <button
                           type="button"
                           disabled={isCurrentAdmin || workingId === account.id}
-                          onClick={() => toggleRole(account)}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-[10px] font-bold text-slate-700 hover:border-teal-300 hover:bg-teal-50 hover:text-teal-800 disabled:cursor-not-allowed disabled:opacity-40"
+                          onClick={() => removeUser(account)}
+                          className="rounded-lg border border-red-200 bg-white px-3 py-2 text-[10px] font-bold text-red-700 hover:border-red-300 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-40"
                         >
-                          {workingId === account.id ? 'Saving…' : account.role === 'admin' ? 'Demote to User' : 'Promote to Admin'}
+                          {isCurrentAdmin
+                            ? 'Current account protected'
+                            : workingId === account.id
+                              ? 'Removing…'
+                              : 'Remove User'}
                         </button>
-                        {isCurrentAdmin && <span className="ml-2 hidden text-[10px] text-slate-400 sm:inline">Current account protected</span>}
                       </td>
                     </tr>
                   )

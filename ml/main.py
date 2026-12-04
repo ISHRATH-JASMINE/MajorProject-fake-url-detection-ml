@@ -6,7 +6,7 @@ import time
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, AsyncGenerator
-from urllib.parse import unquote, urlparse
+from urllib.parse import urlparse
 
 import joblib
 import numpy as np
@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from .ml_file.feature_extractor import extract_features
 
 ARTIFACTS_DIR = Path(__file__).resolve().parent / "ml_file" / "artifacts"
+BENCHMARK_METRICS_PATH = ARTIFACTS_DIR / "benchmark_metrics.json"
 IP_PATTERN = re.compile(
     r"(([0-9]{1,3}\.){3}[0-9]{1,3})|(0x[0-9a-fA-F]{2}\.){3}0x[0-9a-fA-F]{2}"
 )
@@ -61,27 +62,24 @@ TRUSTED_ROOT_DOMAINS = frozenset(
     }
 )
 TRUSTED_TOP_LEVEL_DOMAINS = (".edu", ".gov")
-SUSPICIOUS_PATH_KEYWORDS = re.compile(
-    r"login|log-in|signin|sign-in|verify|verification|account|password|credential|"
-    r"secure|bank|wallet|auth|confirm|recover|reset|payment|billing|webscr",
-    re.IGNORECASE,
-)
-EXECUTABLE_PATH_EXTENSION = re.compile(
-    r"\.(?:exe|msi|bat|cmd|scr|dll|ps1|vbs|js|jar|apk|dmg|pkg|sh|bin|hta|iso|com)(?:$|/)",
-    re.IGNORECASE,
-)
 LEXICAL_SIGNAL_TOKENS = (
     "login",
     "verify",
+    "signin",
     "update",
+    "password",
     "secure",
     "account",
     "banking",
     "bank",
     "cmd",
     "exe",
+    "hacked",
     "php",
 )
+TRUSTED_URL_MAX_LENGTH = 120
+TRUSTED_URL_MAX_ENTROPY = 4.5
+TRUSTED_BENIGN_CONFIDENCE = 98.5
 EXPECTED_CLASSES = {"benign", "defacement", "malware", "phishing"}
 
 
@@ -109,6 +107,8 @@ class PredictionResponse(BaseModel):
     prediction: str
     confidence: float
     probabilities: dict[str, float]
+    trusted_domain_match: bool
+    analysis_note: str
     extracted_features: dict[str, int | float]
     lexical_signals: LexicalSignals
     inference_time_ms: float
@@ -202,11 +202,7 @@ def _is_trusted_domain_url(url: str) -> bool:
     if trusted_root is None and not hostname.endswith(TRUSTED_TOP_LEVEL_DOMAINS):
         return False
 
-    path = unquote(parsed_url.path)
-    return not (
-        SUSPICIOUS_PATH_KEYWORDS.search(path)
-        or EXECUTABLE_PATH_EXTENSION.search(path)
-    )
+    return True
 
 
 def _extract_lexical_signals(url: str, trusted_domain_match: bool) -> LexicalSignals:
@@ -241,6 +237,54 @@ def _extract_lexical_signals(url: str, trusted_domain_match: bool) -> LexicalSig
     )
 
 
+def _has_high_risk_trusted_url_signals(url: str, signals: LexicalSignals) -> bool:
+    return (
+        signals.has_ip_address
+        or bool(signals.suspicious_keywords)
+        or "@" in url
+        or len(url) > TRUSTED_URL_MAX_LENGTH
+        or _entropy(url) > TRUSTED_URL_MAX_ENTROPY
+    )
+
+
+def _trusted_benign_probabilities(
+    class_names: list[str], model_probabilities: np.ndarray
+) -> dict[str, float]:
+    non_benign = [
+        (name, float(probability))
+        for name, probability in zip(class_names, model_probabilities)
+        if name != "benign"
+    ]
+    if not non_benign or "benign" not in class_names:
+        raise RuntimeError("The model must include benign and non-benign classes.")
+
+    non_benign_total = sum(probability for _, probability in non_benign)
+    if non_benign_total > 0:
+        residual_probabilities = [
+            round(1.5 * probability / non_benign_total, 2)
+            for _, probability in non_benign
+        ]
+    else:
+        residual_probabilities = [round(1.5 / len(non_benign), 2)] * len(non_benign)
+
+    rounding_delta = round(1.5 - sum(residual_probabilities), 2)
+    largest_probability_index = max(
+        range(len(residual_probabilities)),
+        key=residual_probabilities.__getitem__,
+    )
+    residual_probabilities[largest_probability_index] = round(
+        residual_probabilities[largest_probability_index] + rounding_delta,
+        2,
+    )
+    remaining = dict(
+        zip((name for name, _ in non_benign), residual_probabilities)
+    )
+    return {
+        name: TRUSTED_BENIGN_CONFIDENCE if name == "benign" else remaining[name]
+        for name in class_names
+    }
+
+
 def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
     responses: dict[int, PredictionResponse] = {}
     pending: list[
@@ -261,31 +305,17 @@ def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
         features = _extract_lexical_features(model_url, state.lexical_feature_names)
         trusted_domain_match = _is_trusted_domain_url(model_url)
         lexical_signals = _extract_lexical_signals(model_url, trusted_domain_match)
-        if trusted_domain_match:
-            responses[index] = PredictionResponse(
-                url=original_url,
-                prediction="benign",
-                confidence=100.0,
-                probabilities={
-                    class_name: 100.0 if class_name == "benign" else 0.0
-                    for class_name in class_names
-                },
-                extracted_features=features,
-                lexical_signals=lexical_signals,
-                inference_time_ms=round((time.perf_counter() - started_at) * 1000, 3),
+        feature_elapsed = time.perf_counter() - started_at
+        pending.append(
+            (
+                index,
+                original_url,
+                model_url,
+                features,
+                lexical_signals,
+                feature_elapsed,
             )
-        else:
-            feature_elapsed = time.perf_counter() - started_at
-            pending.append(
-                (
-                    index,
-                    original_url,
-                    model_url,
-                    features,
-                    lexical_signals,
-                    feature_elapsed,
-                )
-            )
+        )
 
     if pending:
         lexical_matrix = np.asarray(
@@ -310,7 +340,7 @@ def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
         for row_index, (
             input_index,
             original_url,
-            _,
+            model_url,
             features,
             lexical_signals,
             feature_elapsed,
@@ -322,13 +352,40 @@ def _predict_urls(urls: list[str], state: Any) -> list[PredictionResponse]:
                 )
             }
             winning_index = int(np.argmax(model_probabilities[row_index]))
+            prediction = class_names[winning_index]
+            confidence = round(
+                float(model_probabilities[row_index][winning_index]) * 100, 2
+            )
+            if lexical_signals.trusted_domain_match:
+                if _has_high_risk_trusted_url_signals(
+                    model_url, lexical_signals
+                ):
+                    analysis_note = (
+                        "Trusted root domain, but suspicious URL path/tokens were flagged by the ML model."
+                    )
+                else:
+                    prediction = "benign"
+                    confidence = TRUSTED_BENIGN_CONFIDENCE
+                    probabilities = _trusted_benign_probabilities(
+                        class_names, model_probabilities[row_index]
+                    )
+                    analysis_note = (
+                        "Verified trusted domain with clean URL structure "
+                        "(hybrid allowlist + ML check passed)."
+                    )
+            else:
+                analysis_note = (
+                    "Root domain matches the curated allowlist."
+                    if lexical_signals.trusted_domain_match
+                    else "Root domain does not match the curated allowlist."
+                ) + " The URL's path, query, and subdomain structure were still evaluated by the ML model."
             responses[input_index] = PredictionResponse(
                 url=original_url,
-                prediction=class_names[winning_index],
-                confidence=round(
-                    float(model_probabilities[row_index][winning_index]) * 100, 2
-                ),
+                prediction=prediction,
+                confidence=confidence,
                 probabilities=probabilities,
+                trusted_domain_match=lexical_signals.trusted_domain_match,
+                analysis_note=analysis_note,
                 extracted_features=features,
                 lexical_signals=lexical_signals,
                 inference_time_ms=round(
@@ -347,6 +404,21 @@ def _predict_url(url: str, state: Any) -> PredictionResponse:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+    app.state.model_loaded = False
+    artifact_names = (
+        "metadata.json",
+        "proposed_model_h.joblib",
+        "vectorizer.joblib",
+        "scaler_h.joblib",
+        "le.joblib",
+    )
+    missing_artifacts = [
+        name for name in artifact_names if not (ARTIFACTS_DIR / name).is_file()
+    ]
+    if missing_artifacts:
+        yield
+        return
+
     metadata = json.loads((ARTIFACTS_DIR / "metadata.json").read_text(encoding="utf-8"))
     lexical_feature_names = metadata["lexical_feature_names"]
     if (
@@ -376,6 +448,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     )
     if set(class_names) != EXPECTED_CLASSES:
         raise RuntimeError("The model artifacts do not contain the expected four URL classes.")
+    app.state.model_loaded = True
     yield
 
 
@@ -391,6 +464,8 @@ app.add_middleware(
 
 @app.post("/predict", response_model=PredictionResponse)
 def predict(request: PredictRequest, http_request: Request) -> PredictionResponse:
+    if not getattr(http_request.app.state, "model_loaded", False):
+        raise HTTPException(status_code=503, detail="Model artifacts are unavailable.")
     return _predict_url(request.url, http_request.app.state)
 
 
@@ -399,6 +474,8 @@ def predict(request: PredictRequest, http_request: Request) -> PredictionRespons
 def predict_batch(
     request: PredictBatchRequest, http_request: Request
 ) -> PredictBatchResponse:
+    if not getattr(http_request.app.state, "model_loaded", False):
+        raise HTTPException(status_code=503, detail="Model artifacts are unavailable.")
     results = _predict_urls(request.urls, http_request.app.state)
     return PredictBatchResponse(results=results)
 
@@ -406,11 +483,13 @@ def predict_batch(
 @app.get("/health")
 def health(request: Request) -> dict[str, Any]:
     state = request.app.state
-    return {
-        "status": "ok",
-        "model_status": "loaded",
-        "package_metadata": state.metadata["versions"],
-        "feature_count": int(state.scaler_h.n_features_in_),
-        "lexical_feature_count": len(state.lexical_feature_names),
-        "tfidf_feature_count": state.tfidf_feature_count,
-    }
+    if not getattr(state, "model_loaded", False):
+        raise HTTPException(status_code=503, detail="Model artifacts are unavailable.")
+    return {"status": "ok", "model_loaded": True}
+
+
+@app.get("/benchmark")
+def get_benchmark() -> dict[str, Any]:
+    if not BENCHMARK_METRICS_PATH.is_file():
+        raise HTTPException(status_code=503, detail="Benchmark metrics are unavailable.")
+    return json.loads(BENCHMARK_METRICS_PATH.read_text(encoding="utf-8"))

@@ -6,7 +6,8 @@ A web application for classifying URLs into **Benign**, **Phishing**, **Malware*
 
 - **Single URL scanning** with four-class probabilities, 27 extracted lexical features, and a lexical risk signals panel.
 - **Bulk scanning** by pasting URLs or uploading `.txt` / `.csv` files. Blank lines and duplicates are removed, missing schemes are normalized to `http://`, and results can be filtered and exported as CSV.
-- **Trusted-domain reputation layer** for a curated set of domains and `.edu` / `.gov` hosts. A trusted URL is treated as benign only when its path has no configured suspicious keywords or executable extensions.
+- **Trusted-domain context** for a curated set of domains and `.edu` / `.gov` hosts. A match is informational only: every URL is still classified by the ML model.
+- **Leak-free model evaluation** with duplicate URL removal before splitting, train-only TF-IDF/scaling/SMOTE, per-class metrics, and a confusion matrix exported as JSON.
 - **Scan history** for signed-in users, plus the ability to report incorrect predictions.
 - **Model benchmarks** and an **admin portal** with scan analytics, audit and report review, CSV exports, and user role management.
 - **Authentication and role-based access control** for regular users and administrators.
@@ -46,28 +47,33 @@ Main route groups:
 | `/api/auth` | Registration, login, and current-user information |
 | `/api/scans` | Single scans, batch scans, user history, and incorrect-prediction reports |
 | `/api/admin` | Analytics, audit logs, report review, exports, and user management |
+| `/api/benchmark` | Proxies the ML holdout metrics for the benchmark page |
+| `/api/health` | Reports MongoDB and ML-service health |
 
-The batch route sends all URLs to the ML service in one request. New scans store prediction probabilities, lexical features, lexical signals, and inference latency.
+History, report, and audit lists use `page` (default `1`) and `limit` (default `20`, maximum `100`) query parameters. Batch scans accept at most 500 URLs per request. Authentication and scan routes have per-IP rate limits. The batch route sends all URLs to the ML service in one request. New scans store prediction probabilities, lexical features, lexical signals, and inference latency.
 
 ### ML inference service
 
 `ml/` contains a FastAPI service. At startup, it loads the artifacts from `ml/ml_file/artifacts/`. The inference path:
 
 1. Extracts the model's 27 lexical features and explainable lexical risk signals.
-2. Checks the trusted-domain reputation rule.
-3. For URLs not accepted by that rule, combines lexical features with TF-IDF features, scales the combined feature frame, and runs the LightGBM classifier.
-4. Returns the prediction, class probabilities, extracted features, lexical signals, and inference time.
+2. Records whether the root domain matches the curated allowlist.
+3. Combines lexical features with TF-IDF features, scales the combined feature frame, and runs the LightGBM classifier for every URL.
+4. Returns the model prediction and class probabilities, allowlist match and analysis note, extracted features, lexical signals, and inference time.
 
 The service provides:
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /health` | Service and loaded-artifact status |
+| `GET /health` | Returns `{"status":"ok","model_loaded":true}` when artifacts are loaded; otherwise returns HTTP 503 |
+| `GET /benchmark` | Leak-free holdout summary from `ml/ml_file/artifacts/benchmark_metrics.json` |
 | `POST /predict` | Predict one URL |
 | `POST /predict/batch` | Vectorized prediction for a list of URLs |
 | `POST /predict-batch` | Legacy alias for batch prediction |
 
 The model was trained using raw URL strings. Inference therefore preserves the submitted HTTP/HTTPS scheme to keep training and inference preprocessing consistent. The frontend adds `http://` to protocol-less entries before submitting them.
+
+The training notebook removes conflicting labels and exact duplicate URLs before the split. Its final hybrid evaluation fits TF-IDF, scaling, and SMOTE on training data only, then exports overall and per-class metrics plus a labeled 4x4 confusion matrix to `ml/ml_file/artifacts/benchmark_metrics.json`. Re-run the notebook after changing the dataset or training pipeline to refresh the model artifacts and benchmark summary together.
 
 ## Repository layout
 
@@ -125,6 +131,8 @@ Create `backend/.env` from `backend/.env.example` (PowerShell: `Copy-Item backen
 | `JWT_SECRET` | Random signing secret of at least 32 characters |
 | `JWT_EXPIRES_IN` | Token lifetime; defaults to `1d` |
 | `ML_SERVICE_URL` | ML service base URL; for local development use `http://127.0.0.1:8000` |
+| `CORS_ORIGINS` | Comma-separated allowed browser origins; defaults to the local frontend origins |
+| `TEST_MONGODB_URI` | Optional test-only MongoDB URI; tests use an ephemeral database when unset |
 
 Install dependencies and run the development server:
 
@@ -156,6 +164,13 @@ Run the ML regression tests from the repository root:
 
 ```powershell
 python -m unittest discover -s ml/tests -v
+```
+
+Run the backend API integration suite (FastAPI is replaced by a local stub; tests use `TEST_MONGODB_URI` or an ephemeral MongoDB):
+
+```powershell
+cd backend
+npm test
 ```
 
 Run frontend lint and production build:

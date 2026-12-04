@@ -1,26 +1,7 @@
 require('dotenv').config();
 
-const cors = require('cors');
-const express = require('express');
-const mongoose = require('mongoose');
-
 const connectDatabase = require('./config/database');
-const adminRoutes = require('./routes/adminRoutes');
-const authRoutes = require('./routes/authRoutes');
-const scanRoutes = require('./routes/scanRoutes');
-const { errorHandler, notFoundHandler } = require('./middleware/errorHandler');
-
-const app = express();
-const allowedOrigins = ['http://localhost:5000', 'http://localhost:5173'];
-
-app.use(cors({ origin: allowedOrigins, credentials: true }));
-app.use(express.json({ limit: '1mb' }));
-
-app.use('/api/auth', authRoutes);
-app.use('/api/scans', scanRoutes);
-app.use('/api/admin', adminRoutes);
-app.use(notFoundHandler);
-app.use(errorHandler);
+const app = require('./app');
 
 function validateEnvironment() {
   if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) {

@@ -32,6 +32,7 @@ function serializeScanRecord(record) {
     prediction: value.prediction,
     confidence: value.confidence,
     probabilities: plainObject(value.probabilities),
+    analysisNote: value.analysisNote || '',
     extractedFeatures: plainObject(value.extractedFeatures),
     ...(lexicalSignals ? { lexicalSignals } : {}),
     inferenceTimeMs: value.inferenceTimeMs,

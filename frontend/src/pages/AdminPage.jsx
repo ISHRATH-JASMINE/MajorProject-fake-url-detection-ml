@@ -121,6 +121,8 @@ function DistributionTooltip({ active, payload }) {
 export default function AdminPage() {
   const [stats, setStats] = useState(null)
   const [scans, setScans] = useState([])
+  const [page, setPage] = useState(1)
+  const [pagination, setPagination] = useState({ total: 0, totalPages: 0 })
   const [flaggedOnly, setFlaggedOnly] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -134,19 +136,26 @@ export default function AdminPage() {
       setError('')
     }
     try {
-      const scanParams = flaggedOnly ? { flagged: true } : {}
+      const scanParams = { page, limit: 20 }
+      if (flaggedOnly) scanParams.flagged = true
       const [statsResponse, scansResponse] = await Promise.all([
         api.get('/admin/stats'),
         api.get('/admin/scans', { params: scanParams }),
       ])
       setStats(statsResponse.data)
-      setScans(scansResponse.data.scans)
+      const data = scansResponse.data
+      const items = Array.isArray(data) ? data : data.scans || data.items || []
+      setScans(items)
+      setPagination({
+        total: Number(data.total ?? items.length),
+        totalPages: Number(data.totalPages ?? (items.length ? 1 : 0)),
+      })
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
       setLoading(false)
     }
-  }, [flaggedOnly])
+  }, [flaggedOnly, page])
 
   useEffect(() => {
     const timer = window.setTimeout(() => loadDashboard(false), 0)
@@ -188,8 +197,23 @@ export default function AdminPage() {
     setExportingCorrections(true)
     setError('')
     try {
-      const { data } = await api.get('/admin/corrections')
-      exportFlaggedCorrections(data.corrections)
+      const firstResponse = await api.get('/admin/corrections', {
+        params: { page: 1, limit: 100 },
+      })
+      const firstData = firstResponse.data
+      const corrections = Array.isArray(firstData)
+        ? firstData
+        : firstData.corrections || firstData.items || []
+      const totalPages = Number(firstData.totalPages) || 1
+      for (let currentPage = 2; currentPage <= totalPages; currentPage += 1) {
+        const { data } = await api.get('/admin/corrections', {
+          params: { page: currentPage, limit: 100 },
+        })
+        corrections.push(...(Array.isArray(data)
+          ? data
+          : data.corrections || data.items || []))
+      }
+      exportFlaggedCorrections(corrections)
     } catch (requestError) {
       setError(getErrorMessage(requestError))
     } finally {
@@ -327,7 +351,7 @@ export default function AdminPage() {
             </div>
             <div className="flex flex-wrap items-center gap-3">
               <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-600">
-                <input type="checkbox" checked={flaggedOnly} onChange={(event) => setFlaggedOnly(event.target.checked)} className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500" />
+                <input type="checkbox" checked={flaggedOnly} onChange={(event) => { setFlaggedOnly(event.target.checked); setPage(1) }} className="h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500" />
                 Flagged reports only
               </label>
               <button
@@ -406,6 +430,17 @@ export default function AdminPage() {
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+          {pagination.totalPages > 1 && (
+            <div className="flex items-center justify-between border-t border-slate-100 px-5 py-3">
+              <p className="text-xs text-slate-500">
+                {pagination.total.toLocaleString()} scans · page {page} of {pagination.totalPages}
+              </p>
+              <div className="flex gap-2">
+                <button type="button" onClick={() => setPage((current) => current - 1)} disabled={page <= 1} className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 disabled:opacity-40">Previous</button>
+                <button type="button" onClick={() => setPage((current) => current + 1)} disabled={page >= pagination.totalPages} className="rounded-md border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-600 disabled:opacity-40">Next</button>
+              </div>
             </div>
           )}
       </Card>

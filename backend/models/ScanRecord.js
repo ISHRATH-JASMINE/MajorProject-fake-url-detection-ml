@@ -46,6 +46,10 @@ const scanRecordSchema = new mongoose.Schema(
       of: Number,
       required: true,
     },
+    analysisNote: {
+      type: String,
+      default: '',
+    },
     extractedFeatures: {
       type: Map,
       of: Number,

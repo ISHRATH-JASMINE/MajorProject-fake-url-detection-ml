@@ -5,11 +5,13 @@ const mongoose = require('mongoose');
 const ScanRecord = require('../models/ScanRecord');
 const { optionalAuth, protect } = require('../middleware/authMiddleware');
 const HttpError = require('../middleware/httpError');
+const { paginationMetadata, parsePagination } = require('../middleware/pagination');
 const serializeScanRecord = require('../utils/serializeScanRecord');
 
 const router = express.Router();
 const SCAN_CLASSES = ['benign', 'defacement', 'malware', 'phishing'];
 const REQUIRED_FEATURE_COUNT = 27;
+const MAX_BATCH_URLS = 500;
 
 function validateUrl(value) {
   if (typeof value !== 'string' || value.trim().length === 0 || value.length > 4096) {
@@ -92,6 +94,9 @@ function validatePrediction(result, expectedUrl) {
   ) {
     throw new HttpError(502, 'ML service returned an invalid inference time.');
   }
+  if (typeof result.analysis_note !== 'string') {
+    throw new HttpError(502, 'ML service returned an invalid analysis note.');
+  }
   const lexicalSignals = result.lexical_signals;
   const signalCounts = lexicalSignals && [
     lexicalSignals.url_length,
@@ -117,6 +122,7 @@ function validatePrediction(result, expectedUrl) {
     prediction: result.prediction,
     confidence: result.confidence,
     probabilities: result.probabilities,
+    analysisNote: result.analysis_note,
     extractedFeatures: result.extracted_features,
     lexicalSignals: {
       urlLength: lexicalSignals.url_length,
@@ -155,6 +161,9 @@ router.post('/batch', optionalAuth, async (req, res) => {
   if (!Array.isArray(req.body?.urls) || req.body.urls.length === 0) {
     throw new HttpError(400, 'urls must be a non-empty array.');
   }
+  if (req.body.urls.length > MAX_BATCH_URLS) {
+    throw new HttpError(400, `A batch scan request may contain at most ${MAX_BATCH_URLS} URLs.`);
+  }
   const urls = req.body.urls.map(validateUrl);
   const response = await callMlService('/predict/batch', { urls });
   if (!response || !Array.isArray(response.results) || response.results.length !== urls.length) {
@@ -190,8 +199,17 @@ router.get('/history', protect, async (req, res) => {
     filter.url = { $regex: escapeRegex(search), $options: 'i' };
   }
 
-  const records = await ScanRecord.find(filter).sort({ createdAt: -1 });
-  return res.json({ scans: records.map(serializeScanRecord) });
+  const { page, limit, skip } = parsePagination(req.query);
+  const [records, total] = await Promise.all([
+    ScanRecord.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+    ScanRecord.countDocuments(filter),
+  ]);
+  const items = records.map(serializeScanRecord);
+  return res.json({
+    items,
+    scans: items,
+    ...paginationMetadata(total, page, limit),
+  });
 });
 
 router.patch('/:id/flag', protect, async (req, res) => {

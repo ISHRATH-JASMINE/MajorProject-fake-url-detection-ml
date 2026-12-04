@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { AlertTriangle, Check, RotateCcw, X } from 'lucide-react'
+import { AlertTriangle, Check, Info, RotateCcw, X } from 'lucide-react'
 import { api, getErrorMessage } from '../api'
 import { useAuth } from '../auth/authStore'
 import { ErrorBanner } from './ui'
 
 const classOrder = ['benign', 'phishing', 'malware', 'defacement']
+const riskyTrustedAnalysisNote =
+  'Trusted root domain, but suspicious URL path/tokens were flagged by the ML model.'
 
 const classStyles = {
   benign: {
@@ -100,6 +102,9 @@ export default function ScanResult({ result, onResultUpdate, onReset }) {
 
   const featureEntries = Object.entries(result?.extractedFeatures || {})
   const lexicalSignals = result?.lexicalSignals
+  const trustedAnalysisNote = result?.analysisNote
+    || 'Detailed trusted-domain analysis is unavailable for this scan.'
+  const trustedRiskDetected = trustedAnalysisNote === riskyTrustedAnalysisNote
   const canReport = Boolean(result && user && result.userId === user.id)
   const reported = locallyReported || Boolean(result?.flagged || result?.flagStatus === 'pending')
 
@@ -191,6 +196,28 @@ export default function ScanResult({ result, onResultUpdate, onReset }) {
 
         {result && (
           <>
+            {lexicalSignals?.trustedDomainMatch && (
+              <div
+                role="status"
+                className={`flex items-start gap-2 rounded-lg border px-3 py-2.5 text-xs leading-5 ${
+                  trustedRiskDetected
+                    ? 'border-amber-200 bg-amber-50 text-amber-900'
+                    : 'border-emerald-200 bg-emerald-50 text-emerald-900'
+                }`}
+              >
+                <Info
+                  size={15}
+                  className={`mt-0.5 shrink-0 ${trustedRiskDetected ? 'text-amber-700' : 'text-emerald-700'}`}
+                  aria-hidden="true"
+                />
+                <span>
+                  <strong>
+                    {trustedRiskDetected ? 'Suspicious URL on a trusted domain.' : 'Trusted domain check passed.'}
+                  </strong>{' '}
+                  {trustedAnalysisNote}
+                </span>
+              </div>
+            )}
             {lexicalSignals && (
               <section className="rounded-xl border border-slate-200 bg-white p-4 sm:p-5">
                 <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
@@ -239,9 +266,9 @@ export default function ScanResult({ result, onResultUpdate, onReset }) {
                     tone={lexicalSignals.hasIpAddress ? 'detected' : 'normal'}
                   />
                   <SignalMetric
-                    label="Domain Reputation"
-                    value={lexicalSignals.trustedDomainMatch ? 'Trusted domain' : 'No trusted match'}
-                    status={lexicalSignals.trustedDomainMatch ? 'Verified Trusted' : 'Unverified'}
+                    label="Curated Allowlist"
+                    value={lexicalSignals.trustedDomainMatch ? 'Root domain match' : 'No root domain match'}
+                    status={lexicalSignals.trustedDomainMatch ? 'Informational' : 'No match'}
                     tone={lexicalSignals.trustedDomainMatch ? 'trusted' : 'neutral'}
                   />
                 </dl>

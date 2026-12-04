@@ -5,6 +5,7 @@ const ScanRecord = require('../models/ScanRecord');
 const User = require('../models/User');
 const { adminOnly, protect } = require('../middleware/authMiddleware');
 const HttpError = require('../middleware/httpError');
+const { paginationMetadata, parsePagination } = require('../middleware/pagination');
 const serializeScanRecord = require('../utils/serializeScanRecord');
 
 const router = express.Router();
@@ -136,21 +137,44 @@ router.get('/scans', async (req, res) => {
     filter.flagged = req.query.flagged === 'true';
   }
 
-  const records = await ScanRecord.find(filter)
-    .populate('userId', 'name email')
-    .sort({ createdAt: -1 });
-  return res.json({ scans: records.map(serializeScanRecord) });
+  const { page, limit, skip } = parsePagination(req.query);
+  const [records, total] = await Promise.all([
+    ScanRecord.find(filter)
+      .populate('userId', 'name email')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit),
+    ScanRecord.countDocuments(filter),
+  ]);
+  const items = records.map(serializeScanRecord);
+  return res.json({
+    items,
+    scans: items,
+    ...paginationMetadata(total, page, limit),
+  });
 });
 
 router.get('/corrections', async (req, res) => {
-  const records = await ScanRecord.find({
+  const filter = {
     flagged: true,
     flagStatus: 'reviewed',
     groundTruth: { $in: SCAN_CLASSES },
-  })
-    .populate('userId', 'name email')
-    .sort({ createdAt: -1 });
-  return res.json({ corrections: records.map(serializeScanRecord) });
+  };
+  const { page, limit, skip } = parsePagination(req.query);
+  const [records, total] = await Promise.all([
+    ScanRecord.find(filter)
+      .populate('userId', 'name email')
+      .sort({ createdAt: -1 })
+      .skip(skip)
+      .limit(limit),
+    ScanRecord.countDocuments(filter),
+  ]);
+  const items = records.map(serializeScanRecord);
+  return res.json({
+    items,
+    corrections: items,
+    ...paginationMetadata(total, page, limit),
+  });
 });
 
 router.patch('/scans/:id/resolve', async (req, res) => {
@@ -234,6 +258,21 @@ router.patch('/users/:id/role', async (req, res) => {
       totalScans,
     },
   });
+});
+
+router.delete('/users/:id', async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.id)) {
+    throw new HttpError(400, 'User ID is invalid.');
+  }
+  if (req.user.id === req.params.id) {
+    return res.status(400).json({ message: 'Cannot delete your own admin account' });
+  }
+
+  const user = await User.findByIdAndDelete(req.params.id);
+  if (!user) {
+    throw new HttpError(404, 'User not found.');
+  }
+  return res.status(200).json({ message: 'User removed' });
 });
 
 module.exports = router;
